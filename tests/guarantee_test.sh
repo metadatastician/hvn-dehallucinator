@@ -52,7 +52,7 @@ snapshot() { tr '\n' '/' < "$WORK/root/state/state.txt"; }
 echo "== verifier (on the bound target) =="
 $ENGINE init-from "$WORK/dirty" >/dev/null 2>&1
 chk "counts .res/.resi/rescript.json" "$($ENGINE verify 2>&1)" "3"
-$ENGINE init-from "$WORK/clean" >/dev/null 2>&1
+$ENGINE init 1 "$WORK/clean" >/dev/null 2>&1
 chk "counts zero on a clean tree"     "$($ENGINE verify 2>&1)" "0"
 
 echo "== baseline binds the target =="
@@ -91,10 +91,10 @@ printf 'let z = 3\n' > "$WORK/dirty/src/C.res"
 $ENGINE update >/dev/null 2>&1
 chk "regresses out of COMPLETE"              "$(field 4)" "RUNNING"
 
-out="$($ENGINE init-from "$WORK/clean" 2>&1)"
+out="$($ENGINE init 1 "$WORK/clean" 2>&1)"
 chk "a re-bind is announced"                 "$(printf '%s' "$out" | grep -c 'target re-bound')" "1"
 printf 'garbage\n' > "$WORK/root/state/state.txt"
-out="$($ENGINE init-from "$WORK/clean" 2>&1)"
+out="$($ENGINE init 1 "$WORK/clean" 2>&1)"
 chk "replacing an unreadable state is announced"      "$(printf '%s' "$out" | grep -c 'replacing a state file that does not parse')" "1"
 
 echo "== circuit breaker =="
@@ -133,6 +133,25 @@ $ENGINE init 5 "$WORK/dirty" >/dev/null 2>&1
 a="$(cd / && $ENGINE status 2>&1)"
 b="$(cd "$WORK/root/engine" && runghc Engine.hs status 2>&1)"
 chk "cwd-independent" "$a" "$b"
+
+
+echo "== a zero baseline is refused (vacuous COMPLETE) =="
+# Found 2026-11-30 on a live PR tree with no ReScript files: `init-from` measured
+# 0 items and `update` printed "0/0 COMPLETE". Nothing was measured against.
+$ENGINE init 7 "$WORK/dirty" >/dev/null 2>&1
+before="$(snapshot)"
+$ENGINE init 0 "$WORK/clean" >/dev/null 2>&1
+chk "init 0 is refused (exit 1)"                    "$?" "1"
+chk "init 0 leaves the state untouched"             "$(snapshot)" "$before"
+$ENGINE init-from "$WORK/clean" >/dev/null 2>&1
+chk "init-from measuring 0 is refused (exit 1)"     "$?" "1"
+chk "init-from 0 leaves the state untouched"        "$(snapshot)" "$before"
+# A hand-written 0-item state must not reach COMPLETE through update either.
+printf '0\n0\n0\nRUNNING\n%s\n' "$WORK/clean" > "$WORK/root/state/state.txt"
+before="$(snapshot)"
+$ENGINE update >/dev/null 2>&1
+chk "update on a 0-item state is refused (exit 1)"  "$?" "1"
+chk "...and does not write COMPLETE or an attempt"  "$(snapshot)" "$before"
 
 printf '\n%s\n' "PASS=$pass FAIL=$fail"
 [ "$fail" -eq 0 ] || exit 1
