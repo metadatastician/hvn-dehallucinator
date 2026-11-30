@@ -69,14 +69,17 @@ TypeOK ==
 
 Done(t, r) == IF r >= t THEN 0 ELSE t - r   \* max 0 (totalItems - remaining)
 
-(* --- resets: init <n> and init-from <target> ----------------------------- *)
+(* --- resets: init <n> and init-from <target> -----------------------------  *)
+(* A baseline of 0 is refused (engine exit 1, state untouched, PR #60): "0  *)
+(* remaining" over nothing is vacuous. So a reset needs a total >= 1; the   *)
+(* refusals are stuttering steps, replayed by TraceCheck.tla as "refusedzero". *)
 
 Reset(t) ==
     /\ total' = t /\ completed' = 0 /\ attempts' = 0 /\ status' = Running
     /\ lastCount' = {} /\ lastWorld' = {} /\ UNCHANGED remaining
 
-InitN    == \E n \in 0 .. MaxTotal : Reset(n)
-InitFrom == Reset(remaining)          \* a failed init-from changes nothing
+InitN    == \E n \in 1 .. MaxTotal : Reset(n)
+InitFrom == remaining >= 1 /\ Reset(remaining)   \* a failed or zero init-from changes nothing
 
 Init == /\ remaining \in MinRemaining .. MaxRemaining
         /\ total \in 0 .. MaxTotal /\ completed = 0 /\ attempts = 0

@@ -13,7 +13,7 @@
 #    (tests/difftest/TraceCheck.tla); every trace must be replayed to its end.
 # 4. Negative controls: the check must FAIL on (a) a corrupted observation,
 #    (b) an engine whose breaker slack is 6, (c) an engine that keeps COMPLETE
-#    when the verifier fails, (d) an engine whose `init 0` sets the total to 1.
+#    when the verifier fails, (d) an engine that accepts `init 0`, (e) one that accepts `init-from` measuring 0.
 #    A comparison that cannot fail proves nothing.
 #
 # This ties the models to the engine on the traces tried, not for all inputs:
@@ -90,7 +90,8 @@ mutant() { # mutant <name> <sed-expression>: engine drift must be caught by both
 }
 mutant "breaker slack 6"          's/^attemptSlack = 5/attemptSlack = 6/'
 mutant "keeps COMPLETE on failed verifier" 's/st2 = if unconfirmed then st1 { status = statusRunning } else st1/st2 = st1/'
-mutant "init 0 sets total 1"      's/writeState root (State total 0 0 statusRunning t)/writeState root (State (max 1 total) 0 0 statusRunning t)/'
+mutant "init 0 accepted"          's/    | total == 0 = die zeroBaseline/    | False = die zeroBaseline/'
+mutant "init-from 0 accepted"     's/            | n == 0 -> die/            | False -> die/'
 
 printf '\nPASS=%s FAIL=%s\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]
