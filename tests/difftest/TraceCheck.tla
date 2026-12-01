@@ -33,6 +33,9 @@ Act == \/ Rec[1] = "init"     /\ InitN /\ total' = Rec[7]
        \* refuseIfStopped: Engine.tla has no action for a stopped engine, so the
        \* engine refusing (exit 1, state untouched) is a stuttering step.
        \/ Rec[1] = "refused"  /\ status = Stop /\ UNCHANGED vars
+       \* a zero baseline (init 0, init-from measuring 0) is refused: exit 1, state
+       \* untouched, also a stuttering step (PR #60).
+       \/ Rec[1] = "refusedzero" /\ UNCHANGED vars
 
 TInit == Init /\ tid \in 1 .. Len(Tr) /\ ptr = 0
 

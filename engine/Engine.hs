@@ -291,13 +291,22 @@ announceRebind root new = do
 -- and verify will measure. Refused (exit 1, state untouched) if the target is
 -- not an existing directory.
 initExplicit :: FilePath -> Int -> FilePath -> IO ()
-initExplicit root total dir = bindTarget dir >>= \b -> case b of
+initExplicit root total dir
+    | total == 0 = die zeroBaseline
+    | otherwise = bindTarget dir >>= \b -> case b of
     Left e  -> die ("cannot bind a target: " ++ e)
     Right t -> do
         announceRebind root t
         writeState root (State total 0 0 statusRunning t)
         putStrLn $ "Initialised Harvard Engine state with " ++ show total
                  ++ " items; target bound: " ++ t
+
+-- A baseline of 0 items is not a baseline: with nothing to do, "0 remaining" is
+-- true of any target (a wrong path, an empty checkout), so COMPLETE would be
+-- vacuous. It is refused at both entry points and again in `update`, so a
+-- hand-written state file cannot reach COMPLETE through it either.
+zeroBaseline :: String
+zeroBaseline = "a baseline of 0 items makes COMPLETE vacuous; nothing to measure against (state untouched)"
 
 -- | Set the baseline by measuring the target, and bind it. A failed
 -- measurement leaves the state untouched (exit 1).
@@ -307,6 +316,7 @@ initMeasured root dir = bindTarget dir >>= \b -> case b of
     Right t -> runVerifier root t >>= \r -> case r of
         Left e  -> die ("cannot set a baseline without a measurement: " ++ e)
         Right n
+            | n == 0 -> die ("measured 0 items: " ++ zeroBaseline)
             | n > maxTotal -> die ("measured " ++ show n ++ " items, above the bound "
                                    ++ show maxTotal)
             | otherwise -> do
@@ -339,6 +349,7 @@ bumpAttempt root = withState root $ \st0 -> do
 updateFromVerifier :: FilePath -> IO ()
 updateFromVerifier root = withState root $ \st0 -> do
     refuseIfStopped st0
+    when (totalItems st0 == 0) $ die ("totalItems is 0: " ++ zeroBaseline)
     st1 <- bumpOrTrip root st0          -- every update costs an attempt
     r <- runVerifier root (target st0)
     case r of

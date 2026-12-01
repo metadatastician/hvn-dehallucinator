@@ -33,7 +33,7 @@ cls() { case "$1" in
       IFS=, read -r rc tot comp att st <<< "${recs[$i]}"
       IFS=, read -r c rem arg <<< "$(cls "${tk[$i]}")"
       # a command refused by a stopped engine (exit 1) is a stutter in Engine.tla
-      case "${tk[$i]}:$rc" in at:1|u*:1) c='"refused"'; rem=99 ;; esac
+      case "${tk[$i]}:$rc" in at:1|u*:1) c='"refused"'; rem=99 ;; i0:1|f0:1) c='"refusedzero"'; rem=99 ;; esac
       printf '<<%s, %s, %s, %s, "%s", %s, %s>>' "$c" "$tot" "$comp" "$att" "$st" "$rem" "$arg"
     done
     printf '>>'

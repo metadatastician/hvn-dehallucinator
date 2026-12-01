@@ -9,8 +9,11 @@
 -- the estate keeps as provenance only. The model is engine/Engine.hs read
 -- command by command:
 --
---   init n            write n / 0 / 0 / RUNNING                      exit 0
---   init-from r       a counted baseline as init; a failed one       exit 1
+--   init n            n > 0: write n / 0 / 0 / RUNNING             exit 0
+--                     n = 0: refused, state untouched (a baseline of
+--                     0 makes COMPLETE vacuous; PR #60)            exit 1
+--   init-from r       a counted baseline n > 0 as init; a counted 0
+--                     or a failed reading: refused, untouched       exit 1
 --   attempt           refuseIfStopped; bumpOrTrip                    exit 0 / 1 / 3
 --   update r          refuseIfStopped; bumpOrTrip; then a count m
 --                     derives completed and status (Fibre.update), and
@@ -27,6 +30,7 @@
 --   guarantee              COMPLETE is introduced by no command except an
 --                          update whose reading is a counted zero
 --   update-complete-only-from-zero, init-never-complete
+--   init-zero-refused, init-from-zero-refused   (PR #60)
 --   regress, refuse-demotes, nonzero-not-complete
 --   attempt-charges, update-charges
 --   attempt-trips, update-trips, stop-refuses-attempt, stop-refuses-update
@@ -158,8 +162,10 @@ continuation (counted m) = measured m
 continuation failed      = unconfirmed
 
 step : Command → TaskState → TaskState × Exit
-step (init n)                s = task n 0 0 running , ok
-step (init-from (counted n)) s = task n 0 0 running , ok
+step (init zero)             s = s , refused
+step (init (suc n))          s = task (suc n) 0 0 running , ok
+step (init-from (counted zero))    s = s , refused
+step (init-from (counted (suc n))) s = task (suc n) 0 0 running , ok
 step (init-from failed)      s = s , refused
 step attempt                 s = guarded (status s) s charged
 step (update (counted m))    s = guarded (status s) s (measured m)
@@ -207,8 +213,10 @@ update-complete-only-from-zero failed (task t c a running)  e =
 update-complete-only-from-zero failed (task t c a complete) e =
   update-complete-from ((t + 5) < suc a) t c a complete failed e
 
-init-never-complete : (n : Nat) (s : TaskState) → status (after (init n) s) ≡ running
-init-never-complete n s = refl
+-- init writes RUNNING or refuses (leaving the state): it never introduces COMPLETE.
+init-never-complete : (n : Nat) (s : TaskState) → status (after (init n) s) ≡ complete → status s ≡ complete
+init-never-complete zero    s e = e
+init-never-complete (suc n) s ()
 
 -- An attempt never introduces COMPLETE: it keeps the status, or stops.
 attempt-keeps : (b : Bool) (t c a : Nat) (st : Status) →
@@ -221,8 +229,10 @@ attempt-keeps false t c a st e = e
 -- there or does not write it.
 guarantee : (cmd : Command) (s : TaskState) → status (after cmd s) ≡ complete →
   (status s ≡ complete) ⊎ (cmd ≡ update (counted 0))
-guarantee (init n)                s ()
-guarantee (init-from (counted n)) s ()
+guarantee (init zero)                   s e = inl e
+guarantee (init (suc n))                s ()
+guarantee (init-from (counted zero))    s e = inl e
+guarantee (init-from (counted (suc n))) s ()
 guarantee (init-from failed)      s e = inl e
 guarantee attempt (task t c a emergency-stop) e = inl e
 guarantee attempt (task t c a running)  e =
@@ -364,12 +374,20 @@ verify-unmeasured s = refl
 show-read-only : (s : TaskState) → step show s ≡ (s , ok)
 show-read-only s = refl
 
-init-resets : (n : Nat) (s : TaskState) → step (init n) s ≡ (task n 0 0 running , ok)
+init-resets : (n : Nat) (s : TaskState) → step (init (suc n)) s ≡ (task (suc n) 0 0 running , ok)
 init-resets n s = refl
 
+-- A zero baseline is refused and leaves the state untouched (PR #60): with
+-- nothing to measure against, "0 remaining" would be vacuous.
+init-zero-refused : (s : TaskState) → step (init zero) s ≡ (s , refused)
+init-zero-refused s = refl
+
 init-from-measures : (n : Nat) (s : TaskState) →
-  step (init-from (counted n)) s ≡ (task n 0 0 running , ok)
+  step (init-from (counted (suc n))) s ≡ (task (suc n) 0 0 running , ok)
 init-from-measures n s = refl
+
+init-from-zero-refused : (s : TaskState) → step (init-from (counted zero)) s ≡ (s , refused)
+init-from-zero-refused s = refl
 
 init-from-failed-unchanged : (s : TaskState) → step (init-from failed) s ≡ (s , refused)
 init-from-failed-unchanged s = refl
@@ -418,8 +436,10 @@ within-guarded t c a running  k tot att w = within-charged t c a running  k tot 
 within-guarded t c a complete k tot att w = within-charged t c a complete k tot att ((t + 5) < suc a) refl
 
 within-preserved : (cmd : Command) (s : TaskState) → Within s → Within (after cmd s)
-within-preserved (init n)                s w = inr z≤n
-within-preserved (init-from (counted n)) s w = inr z≤n
+within-preserved (init zero)                   s w = w
+within-preserved (init (suc n))                s w = inr z≤n
+within-preserved (init-from (counted zero))    s w = w
+within-preserved (init-from (counted (suc n))) s w = inr z≤n
 within-preserved (init-from failed)      s w = w
 within-preserved attempt (task t c a st) w =
   within-guarded t c a st charged charged-tot charged-att w
@@ -442,8 +462,10 @@ bounded-tripOr true  t c a st k p q = p
 bounded-tripOr false t c a st k p q = q
 
 bounded-preserved : (cmd : Command) (s : TaskState) → Bounded s → Bounded (after cmd s)
-bounded-preserved (init n)                s p = z≤n
-bounded-preserved (init-from (counted n)) s p = z≤n
+bounded-preserved (init zero)                   s p = p
+bounded-preserved (init (suc n))                s p = z≤n
+bounded-preserved (init-from (counted zero))    s p = p
+bounded-preserved (init-from (counted (suc n))) s p = z≤n
 bounded-preserved (init-from failed)      s p = p
 bounded-preserved attempt (task t c a emergency-stop) p = p
 bounded-preserved attempt (task t c a running)  p = bounded-tripOr ((t + 5) < suc a) t c a running  charged p p
