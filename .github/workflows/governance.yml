@@ -19,4 +19,4 @@ permissions:
 
 jobs:
   governance:
-    uses: metadatastician/standards/.github/workflows/governance-reusable.yml@b8f60511e76c9015d86990317162dce653c92fe1 # main 2026-11-07, the pin of #49: its actions allowlist covers metadatastician/standards
+    uses: metadatastician/standards/.github/workflows/governance-reusable.yml@3bf87d8d5ab6841cafbba9699e9622bf8e8c4aaf # main 2026-12-01: standards#1723, its lockfile verify accepts job-level suite reusable calls
