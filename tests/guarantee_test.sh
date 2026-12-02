@@ -240,6 +240,47 @@ mkdir -p "$WORK/three"; for f in A B C; do printf 'x\n' > "$WORK/three/$f.res"; 
 chk "verify_register.sh echoes the N it was given"  "$(bash "$WORK/root/engine/verify_register.sh" "$WORK/three" 7)" "3 7"
 chk "...and prints the count alone without one (init-from)" "$(bash "$WORK/root/engine/verify_register.sh" "$WORK/three")" "3"
 
+engine_dir="$WORK/root/engine"
+printf 'linked engine/linked.sh needs-n\n' >"$A"
+ln -s needs-n.sh "$engine_dir/linked.sh"
+$ENGINE init 3 "$WORK/clean" --verifier linked >/dev/null 2>&1
+chk "a verifier link resolving inside engine binds" "$?" "0"
+$ENGINE update >/dev/null 2>&1
+chk "the internal verifier link measures normally" "$?/$(field 4)" "0/COMPLETE"
+cp "$engine_dir/needs-n.sh" "$WORK/outside.sh"
+ln -sfn "$WORK/outside.sh" "$engine_dir/linked.sh"
+out="$($ENGINE update 2>&1)"; rc=$?
+chk "a verifier link resolving outside engine fails the reading" "$rc/$(field 3)/$(field 4)" "4/2/RUNNING"
+chk "the failed reading names the containment check" "$(printf '%s' "$out" | grep -c '^VERIFICATION FAILED: .*outside')" "1"
+before="$(snapshot)"
+$ENGINE init 3 "$WORK/clean" --verifier linked >/dev/null 2>&1
+chk "a verifier link resolving outside engine cannot bind" "$?/$(snapshot)" "1/$before"
+
+printf 'needs-n engine/needs-n.sh needs-n\n' >"$A"
+$ENGINE init 3 "$WORK/clean" --verifier needs-n >/dev/null 2>&1
+$ENGINE update >/dev/null 2>&1
+rm -f "$A"; mkdir "$A"
+$ENGINE update >/dev/null 2>&1
+chk "an unreadable allowlist gives no count and demotes COMPLETE" "$?/$(field 3)/$(field 4)" "4/2/RUNNING"
+rmdir "$A"
+
+$ENGINE init 3 "$WORK/clean" >/dev/null 2>&1
+$ENGINE update >/dev/null 2>&1
+mv "$engine_dir/verify_register.sh" "$WORK/default-verifier.sh"
+$ENGINE update >/dev/null 2>&1
+chk "a missing built-in verifier gives no count and demotes COMPLETE" "$?/$(field 3)/$(field 4)" "4/2/RUNNING"
+mv "$WORK/default-verifier.sh" "$engine_dir/verify_register.sh"
+
+printf 'custom engine/custom.sh needs-n\n' >"$A"
+printf '#!/usr/bin/env bash\ncat "%s/reading"; printf " %%s\\n" "$2"\n' "$WORK" >"$engine_dir/custom.sh"
+printf '0' >"$WORK/reading"
+$ENGINE init 3 "$WORK/clean" --verifier custom >/dev/null 2>&1
+$ENGINE update >/dev/null 2>&1
+printf '1' >"$WORK/reading"
+out="$($ENGINE update 2>&1)"; rc=$?
+chk "a custom verifier regression names the bound verifier" \
+    "$rc/$(field 4)/$(printf '%s' "$out" | grep -c '^  measured: remaining 1  (verifier custom for ')" "0/RUNNING/1"
+
 rm -f "$A"
 
 printf '\n%s\n' "PASS=$pass FAIL=$fail"

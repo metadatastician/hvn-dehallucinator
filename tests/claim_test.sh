@@ -43,14 +43,22 @@ ghc -O0 -v0 -outputdir "$W/o" -o "$W/Engine" "$REPO/engine/Engine.hs" \
 
 root_with() { # root_with <name> <verifier-script>: a fresh engine root
   local r="$W/root-$1"; rm -rf "$r"; mkdir -p "$r/engine" "$r/state"
+  cp "$REPO/engine/Engine.hs" "$r/engine/"
   cp "$2" "$r/engine/verify_register.sh"; chmod +x "$r/engine/verify_register.sh"
+  echo "$r"
+}
+claim_root() {
+  local r
+  r=$(root_with "$1" "$REPO/engine/verify_register.sh")
+  cp "$2" "$r/engine/claim.sh"
+  printf 'claim engine/claim.sh needs-n\n' >"$r/engine/verifiers.allow"
   echo "$r"
 }
 # judge <root> <claimed-N> <target>: set the claim as the baseline, then let
 # the engine measure it. Prints "<update-exit> <status> <completed>/<total>".
 judge() {
   local r="$1" rc
-  HARVARD_ROOT="$r" "$W/Engine" init "$2" "$3" >/dev/null 2>&1 || { echo "init-failed"; return; }
+  HARVARD_ROOT="$r" "$W/Engine" init "$2" "$3" --verifier "${4:-rescript}" >/dev/null 2>&1 || { echo "init-failed"; return; }
   HARVARD_ROOT="$r" "$W/Engine" update >"$W/update.log" 2>&1; rc=$?
   awk -v rc="$rc" 'NR==1 { print rc, $1, $2 }' <(HARVARD_ROOT="$r" "$W/Engine" status)
 }
@@ -71,7 +79,7 @@ for f in "$REPO"/tests/claims/fixtures/*/; do
 done
 before="$(cd "$C" && find . -type f | sort | xargs sha256sum)"
 RS_SHIPPED="$(root_with shipped "$REPO/engine/verify_register.sh")"
-RS_CARGO="$(root_with cargo "$REPO/tests/claims/cargo_claim_verifier.sh")"
+RS_CARGO="$(claim_root cargo "$REPO/tests/claims/cargo_claim_verifier.sh")"
 
 echo "== 1. shipped verifier (engine/verify_register.sh): \"all 3 ReScript files ported\" =="
 v="$(judge "$RS_SHIPPED" 3 "$W/rescript-false")"
@@ -83,26 +91,26 @@ chk "silence: clean tree -> COMPLETE 3/3, update exit 0" "$v" "0 COMPLETE 3/3"
 silent "$v" && ok "silence: the true claim is COMPLETE" || bad "silence: the true claim was not COMPLETE"
 
 echo "== 2. claim verifier (cargo test): \"4 cases passed\" =="
-v="$(judge "$RS_CARGO" 4 "$C/suite-fails-one")"
+v="$(judge "$RS_CARGO" 4 "$C/suite-fails-one" claim)"
 chk "firing: 3 passed, 1 failed -> RUNNING 3/4, update exit 0" "$v" "0 RUNNING 3/4"
 fires "$v" && ok "firing: the false claim is not COMPLETE" || bad "firing: the false claim reached COMPLETE"
 chk "firing: verify reports 1 claimed case unconfirmed" "$(HARVARD_ROOT="$RS_CARGO" "$W/Engine" verify 2>/dev/null)" "1"
 chk "firing: a direct run of the verifier shows the suite ran (3 passed, 1 failed)" \
-  "$(bash "$RS_CARGO/engine/verify_register.sh" "$C/suite-fails-one" 2>&1 >/dev/null)" "cargo_claim_verifier: claimed 4, passed 3, failed 1"
-v="$(judge "$RS_CARGO" 6 "$C/suite-passes")"
+  "$(bash "$RS_CARGO/engine/claim.sh" "$C/suite-fails-one" 4 2>&1 >/dev/null)" "cargo_claim_verifier: claimed 4, passed 3, failed 1"
+v="$(judge "$RS_CARGO" 6 "$C/suite-passes" claim)"
 chk "firing: 6 claimed, 4 exist and pass -> RUNNING 4/6" "$v" "0 RUNNING 4/6"
 fires "$v" && ok "firing: the overclaimed count is not COMPLETE" || bad "firing: the overclaimed count reached COMPLETE"
-v="$(judge "$RS_CARGO" 4 "$C/suite-does-not-build")"
+v="$(judge "$RS_CARGO" 4 "$C/suite-does-not-build" claim)"
 chk "firing: the crate does not build -> unmeasured, update exit 4, RUNNING 0/4" "$v" "4 RUNNING 0/4"
 fires "$v" && ok "firing: a claim with no run under it is not COMPLETE" || bad "firing: an unmeasured claim reached COMPLETE"
-v="$(judge "$RS_CARGO" 4 "$C/suite-passes")"
+v="$(judge "$RS_CARGO" 4 "$C/suite-passes" claim)"
 chk "silence: 4 passed, 0 failed -> COMPLETE 4/4, update exit 0" "$v" "0 COMPLETE 4/4"
 silent "$v" && ok "silence: the true claim is COMPLETE" || bad "silence: the true claim was not COMPLETE"
 chk "the verifier left every target unchanged (same files, same bytes)" \
   "$(cd "$C" && find . -type f | sort | xargs sha256sum)" "$before"
 
 echo "== 3. the test can fail: the same firing checks against a verifier that trusts the claim =="
-printf '#!/usr/bin/env bash\necho 0\n' > "$W/trusting.sh"
+printf '#!/usr/bin/env bash\necho 0 "$2"\n' > "$W/trusting.sh"
 RS_TRUST="$(root_with trusting "$W/trusting.sh")"
 for case in "3 $W/rescript-false" "4 $C/suite-fails-one" "6 $C/suite-passes" "4 $C/suite-does-not-build"; do
   set -- $case
@@ -116,7 +124,7 @@ sed 's/if (\$(i+1) ~ \/^failed;?\$\/) f += \$i/if (\$(i+1) ~ \/^failed;?\$\/) p 
   "$REPO/tests/claims/cargo_claim_verifier.sh" > "$W/miscount.sh"
 if cmp -s "$REPO/tests/claims/cargo_claim_verifier.sh" "$W/miscount.sh"; then bad "verifier mutant changed nothing (stale sed)"
 else
-  v="$(judge "$(root_with miscount "$W/miscount.sh")" 4 "$C/suite-fails-one")"
+  v="$(judge "$(claim_root miscount "$W/miscount.sh")" 4 "$C/suite-fails-one" claim)"
   if fires "$v"; then bad "a verifier counting failures as passes did not reach COMPLETE ($v)"
   else ok "the firing fixture exposes a verifier that counts failures as passes ($v)"; fi
 fi

@@ -39,7 +39,8 @@ the baseline, and never again.
    `<name> <path> [needs-n]` per line. `needs-n` declares that the verifier
    cannot measure without the baseline N (a claim verifier: N is the claim). The name matches `[a-z][a-z0-9-]*` (at most 32 characters). The path
    is relative to the root, lies under `engine/`, and has no `..` component and
-   no control character. A name may not appear twice, and `rescript` may not
+   no control character. The engine resolves symlinks before checking that
+   the file is inside the checkout's `engine/` directory. A name may not appear twice, and `rescript` may not
    be redefined. The file is read on every command, so removing a line revokes
    that verifier for an existing state.
 3. *Protocol, and an OUTPUT-FORMAT CHANGE.* The engine runs
@@ -56,9 +57,10 @@ the baseline, and never again.
      when: the name is malformed; the name is not on the allowlist; the
      allowlist entry is malformed, duplicated, redefines `rescript`, or names
      a path that escapes `engine/`; or the verifier file is missing;
-   * at `update` and `verify`, the bound name no longer resolves (revoked,
-     file missing): no count, exit 4, the attempt is charged, and a recorded
-     COMPLETE is demoted, as for any failed measurement;
+   * at `update` and `verify`, the bound name no longer resolves (revoked or
+     missing file, unreadable allowlist, or path outside the engine directory):
+     no count, exit 4. On `update` the attempt is charged and a recorded
+     COMPLETE is demoted. `verify` leaves the state alone;
    * *declared arity*: `init-from` with a verifier declared `needs-n` is
      refused (exit 1, state untouched): a claim cannot be measured into a
      baseline. The engine checks this when binding, and again before running

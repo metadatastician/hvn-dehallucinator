@@ -2,7 +2,7 @@
 -- The Harvard Dehallucinator state engine.
 --
 -- THE GUARANTEE: `completed` and `status` are only ever DERIVED from
--- engine/verify_register.sh. No caller can assert progress. There is no code
+-- the verifier bound at the baseline. No caller can assert progress. There is no code
 -- path from a command-line argument to the string "COMPLETE".
 --
 -- The original engine took `remaining` as a parameter, which put the progress
@@ -18,15 +18,15 @@
 -- when the baseline is set, and never again.
 module Main where
 
-import Control.Exception (SomeException, try)
 import Control.Monad (when)
 import Data.Char (isControl, isDigit, isSpace)
 import System.Directory
     (canonicalizePath, doesDirectoryExist, doesFileExist, getCurrentDirectory, renameFile)
 import System.Environment (getArgs, lookupEnv)
 import System.Exit (ExitCode (..), exitWith)
-import System.FilePath ((</>), takeDirectory)
-import System.IO (hPutStrLn, stderr)
+import System.FilePath ((</>), isRelative, makeRelative, takeDirectory)
+import System.IO (hPutStrLn, readFile', stderr)
+import System.IO.Error (isDoesNotExistError, tryIOError)
 import System.Process (readProcessWithExitCode)
 import Text.Read (readMaybe)
 
@@ -73,7 +73,7 @@ trim = f . f where f = reverse . dropWhile isSpace
 
 isRoot :: FilePath -> IO Bool
 isRoot d = do
-    v <- doesFileExist (d </> "engine" </> "verify_register.sh")
+    v <- doesFileExist (d </> "engine" </> "Engine.hs")
     s <- doesDirectoryExist (d </> "state")
     return (v && s)
 
@@ -95,7 +95,7 @@ findRoot = do
             else let up = takeDirectory d
                  in if up == d
                         then return (Left "could not locate the repo root: looked for \
-                                          \engine/verify_register.sh and state/ from the \
+                                          \engine/Engine.hs and state/ from the \
                                           \working directory upward. Set HARVARD_ROOT.")
                         else climb up
 
@@ -112,8 +112,10 @@ allowFileOf root = root </> "engine" </> "verifiers.allow"
 -- baseline N, so it cannot set one: `init-from` with it is refused. The file is
 -- read on every command, so removing a line revokes a verifier.
 --
--- A verifier entry: its path, and whether it needs N.
-data Entry = Entry { entryPath :: FilePath, needsN :: Bool }
+data VerifierArity = CanSetBaseline | NeedsBaseline
+
+-- A verifier entry: its path and declared arity.
+data Entry = Entry FilePath VerifierArity
 
 defaultVerifier :: String
 defaultVerifier = "rescript"
@@ -141,17 +143,17 @@ validVerifierPath p =
 
 readAllowlist :: FilePath -> IO (Either String [(String, Entry)])
 readAllowlist root = do
-    let f = allowFileOf root
-    ok <- doesFileExist f
-    extra <- if not ok then return (Right []) else do
-        raw <- readFile f
-        length raw `seq` return (mapM entry (filter keep (zip [1 :: Int ..] (lines raw))))
-    return $ extra >>= \es -> check (("rescript", Entry builtinVerifierPath False) : es)
+    raw <- tryIOError (readFile' (allowFileOf root))
+    let extra = case raw of
+            Left e | isDoesNotExistError e -> Right []
+                   | otherwise -> Left ("cannot read verifiers.allow: " ++ show e)
+            Right contents -> mapM entry (filter keep (zip [1 :: Int ..] (lines contents)))
+    return $ extra >>= \es -> check ((defaultVerifier, Entry builtinVerifierPath CanSetBaseline) : es)
   where
     keep (_, l) = let t = trim l in not (null t) && take 1 t /= "#"
     entry (i, l) = case words l of
-        [n, p]            -> named i n p False
-        [n, p, "needs-n"] -> named i n p True
+        [n, p]            -> named i n p CanSetBaseline
+        [n, p, "needs-n"] -> named i n p NeedsBaseline
         _ -> Left ("verifiers.allow line " ++ show i ++ ": expected `<name> <path> [needs-n]`")
     named i n p k
         | not (validName n) =
@@ -177,10 +179,22 @@ resolveVerifier root name
             Nothing -> return (Left ("verifier " ++ show name ++ " is not on the allowlist ("
                                      ++ allowFileOf root ++ ")"))
             Just (Entry p k) -> do
-                let full = root </> p
-                ok <- doesFileExist full
-                return $ if ok then Right (Entry full k)
-                    else Left ("verifier " ++ show name ++ " is listed but missing: " ++ full)
+                let listed = root </> p
+                resolved <- tryIOError $ do
+                    checkout <- canonicalizePath root
+                    engine <- canonicalizePath (checkout </> "engine")
+                    full <- canonicalizePath listed
+                    exists <- doesFileExist full
+                    return (checkout, engine, full, exists)
+                return $ case resolved of
+                    Left e -> Left ("cannot resolve verifier " ++ show name ++ ": " ++ show e)
+                    Right (_, _, _, False) ->
+                        Left ("verifier " ++ show name ++ " is listed but missing: " ++ listed)
+                    Right (checkout, engine, full, True)
+                        | beneath checkout engine && beneath engine full -> Right (Entry full k)
+                        | otherwise -> Left ("verifier " ++ show name ++ " resolves outside the checkout's engine directory")
+  where
+    beneath parent child = child /= parent && isRelative (makeRelative parent child)
 
 -- ------------------------------------------------------------ parsing ------
 -- Total. The original used bare `read` and `error "Corrupted State File"`,
@@ -205,7 +219,7 @@ parseState raw = case lines raw of
     ls -> Left ("state file malformed: expected 6 lines (total, completed, attempts, \
                 \status, target, verifier), found " ++ show (length ls)
                 ++ ". A 5-line file predates the bound verifier, a 4-line one the bound \
-                   \target: set the baseline again with `init-from <targetdir>`.")
+                   \target: set the baseline again with `init` or `init-from`.")
   where
     vname v
         | validName v = Right v
@@ -289,12 +303,12 @@ runVerifier root name target baseline = do
     if not okT then return (Left ("target directory does not exist: " ++ target))
     else case rv of
       Left e -> return (Left e)
-      Right (Entry _ True) | Nothing <- baseline ->
+      Right (Entry _ NeedsBaseline) | Nothing <- baseline ->
         return (Left ("verifier " ++ show name ++ " is declared needs-n and cannot run without a baseline"))
       Right (Entry path _) -> do
-        r <- try (readProcessWithExitCode "bash" (path : target : maybe [] (pure . show) baseline) "")
+        r <- tryIOError (readProcessWithExitCode "bash" (path : target : maybe [] (pure . show) baseline) "")
         return $ case r of
-            Left e -> Left ("verifier failed to run: " ++ show (e :: SomeException))
+            Left e -> Left ("verifier failed to run: " ++ show e)
             Right (ExitSuccess, out, _) -> reading (words out)
             Right (code, _, err) ->
                 Left ("verifier exited " ++ show code ++ ": " ++ trim err)
@@ -316,8 +330,7 @@ runVerifier root name target baseline = do
 -- remains: a reading "as recorded" and a reading "as measured" both fit it and
 -- disagree on COMPLETE (verification/proofs/agda/Fibre.agda,
 -- asserted-not-identified). Both numbers are printed so the claim can be
--- re-checked with `verify`. Witnesses go to this report only; the four-line
--- state file is unchanged.
+-- re-checked with `verify`. Witnesses go to this report only.
 
 describe :: State -> String
 describe st = "state " ++ show (completed st) ++ "/" ++ show (totalItems st)
@@ -329,12 +342,16 @@ regressWitness dir recorded measured =
     [ "WITNESS regress: the recorded state does not identify COMPLETE"
     , "  claim:    COMPLETE (remaining 0)"
     , "  recorded: remaining 0  (" ++ describe recorded ++ ")"
-    , "  measured: remaining " ++ show measured ++ "  (engine/verify_register.sh " ++ dir ++ ")"
+    , "  measured: remaining " ++ show measured ++ "  (" ++ source ++ " " ++ dir ++ ")"
     , "  Both readings fit the recorded state and disagree on the claim;"
     , "  the measured one is written. Re-check: Engine verify"
     , "  Proof: Fibre.asserted-not-identified, Fibre.regress-refutes"
     , "         (verification/proofs/agda/Fibre.agda)"
     ]
+  where
+    source
+        | verifier recorded == defaultVerifier = builtinVerifierPath
+        | otherwise = "verifier " ++ verifier recorded ++ " for"
 
 -- | Refuse: no measurement could be taken, so there is no case to derive from.
 -- The lines say COMPLETE cannot be derived and, only when the recorded status
@@ -420,7 +437,7 @@ initExplicit root total dir vname
 bindVerifier :: FilePath -> Bool -> String -> IO ()
 bindVerifier root measuring vname = resolveVerifier root vname >>= \rv -> case rv of
     Left e -> die ("cannot bind a verifier: " ++ e ++ " (state untouched)")
-    Right (Entry _ True) | measuring ->
+    Right (Entry _ NeedsBaseline) | measuring ->
         die ("cannot set a baseline by measuring with " ++ show vname ++ ": it is declared \
              \needs-n; use `init <n> <targetdir> --verifier " ++ vname ++ "` (state untouched)")
     Right _ -> return ()
