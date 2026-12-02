@@ -152,6 +152,15 @@ before="$(snapshot)"
 $ENGINE update >/dev/null 2>&1
 chk "update on a 0-item state is refused (exit 1)"  "$?" "1"
 chk "...and does not write COMPLETE or an attempt"  "$(snapshot)" "$before"
+# A hand-written COMPLETE over a 0-item baseline: `update` refuses a 0-item
+# state, so it could never be re-measured, and `status` would report COMPLETE
+# for ever while the target held work (found 2026-12-02, #61). It is refused.
+printf '0\n0\n0\nCOMPLETE\n%s\n' "$DIRTY" > "$WORK/root/state/state.txt"
+out="$($ENGINE status 2>&1)"; rc=$?
+chk "status refuses COMPLETE over a 0-item baseline (exit 1)" "$rc" "1"
+chk "...and does not print COMPLETE as the status" "$(printf '%s' "$out" | grep -c '^COMPLETE')" "0"
+$ENGINE update >/dev/null 2>&1
+chk "update refuses it too (exit 1)" "$?" "1"
 
 printf '\n%s\n' "PASS=$pass FAIL=$fail"
 [ "$fail" -eq 0 ] || exit 1

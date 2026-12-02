@@ -29,10 +29,11 @@ permissions:
   contents: read
 jobs:
   models-agree-with-engine:
-    # HD-F-E: tests/difftest.sh runs the real engine over 3,183 command
+    # HD-F-E: tests/difftest.sh runs the real engine over 3,191 command
     # sequences and requires EngineCore.agda (via the proof kernel) and
     # Engine.tla (via TLC trace replay) to reproduce every one, then requires
-    # both to refuse a corrupted trace and three engine mutants.
+    # both to refuse a corrupted trace and five engine mutants, and TLC to
+    # refuse three Engine.tla mutants that lost a zero-baseline guard.
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:

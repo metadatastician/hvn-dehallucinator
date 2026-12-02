@@ -15,7 +15,9 @@
 --   init-from r       a counted baseline n > 0 as init; a counted 0
 --                     or a failed reading: refused, untouched       exit 1
 --   attempt           refuseIfStopped; bumpOrTrip                    exit 0 / 1 / 3
---   update r          refuseIfStopped; bumpOrTrip; then a count m
+--   update r          on a 0-item state: refused, untouched        exit 1
+--                     (PR #60, issue #61); otherwise
+--                     refuseIfStopped; bumpOrTrip; then a count m
 --                     derives completed and status (Fibre.update), and
 --                     a failed count demotes COMPLETE (Fibre.refuse) exit 0 / 1 / 3 / 4
 --   verify r          read only; a count exits 0, a failed reading   exit 0 / 4
@@ -29,7 +31,12 @@
 -- Proved here:
 --   guarantee              COMPLETE is introduced by no command except an
 --                          update whose reading is a counted zero
---   update-complete-only-from-zero, init-never-complete
+--   update-complete-only-from-zero (on a baseline of at least one item),
+--   update-zero-total-refused, update-complete, init-never-complete
+--   complete-has-baseline  COMPLETE stands only over a baseline of at least
+--                          one item, in every run from the start state
+--                          (issue #61; engine/Engine.hs#parseState refuses a
+--                          state file that breaks it)
 --   init-zero-refused, init-from-zero-refused   (PR #60)
 --   regress, refuse-demotes, nonzero-not-complete
 --   attempt-charges, update-charges
@@ -147,6 +154,14 @@ guarded emergency-stop s k = s , refused
 guarded running        s k = tripOr (trips s) (charge s) k
 guarded complete       s k = tripOr (trips s) (charge s) k
 
+-- `update` on a state whose totalItems is 0 is refused before anything is
+-- charged: exit 1, state untouched (engine/Engine.hs#updateFromVerifier, PR #60,
+-- issue #61). The engine refuses a stopped state first; both refusals leave the
+-- state as it was, so the order does not show.
+baselined : TaskState → Continue → TaskState × Exit
+baselined (task zero    c a st) k = task zero c a st , refused
+baselined (task (suc t) c a st) k = guarded st (task (suc t) c a st) k
+
 charged : Continue
 charged s′ = s′ , ok
 
@@ -168,8 +183,8 @@ step (init-from (counted zero))    s = s , refused
 step (init-from (counted (suc n))) s = task (suc n) 0 0 running , ok
 step (init-from failed)      s = s , refused
 step attempt                 s = guarded (status s) s charged
-step (update (counted m))    s = guarded (status s) s (measured m)
-step (update failed)         s = guarded (status s) s unconfirmed
+step (update (counted m))    s = baselined s (measured m)
+step (update failed)         s = baselined s unconfirmed
 step (verify (counted n))    s = s , ok
 step (verify failed)         s = s , unmeasured
 step show                    s = s , ok
@@ -200,18 +215,35 @@ update-complete-from false t c a st (counted zero)    e = refl
 update-complete-from false t c a st (counted (suc m)) ()
 update-complete-from false t c a st failed            e = absurd (demote-not-complete st e)
 
-update-complete-only-from-zero : (r : Reading) (s : TaskState) →
-  status (after (update r) s) ≡ complete → r ≡ counted 0
-update-complete-only-from-zero (counted m) (task t c a emergency-stop) ()
-update-complete-only-from-zero (counted m) (task t c a running)  e =
-  update-complete-from ((t + 5) < suc a) t c a running (counted m) e
-update-complete-only-from-zero (counted m) (task t c a complete) e =
-  update-complete-from ((t + 5) < suc a) t c a complete (counted m) e
-update-complete-only-from-zero failed (task t c a emergency-stop) ()
-update-complete-only-from-zero failed (task t c a running)  e =
-  update-complete-from ((t + 5) < suc a) t c a running failed e
-update-complete-only-from-zero failed (task t c a complete) e =
-  update-complete-from ((t + 5) < suc a) t c a complete failed e
+-- On a baseline of at least one item, an update writes COMPLETE only when its
+-- reading is a counted zero.
+update-complete-only-from-zero : (r : Reading) (t c a : Nat) (st : Status) →
+  status (after (update r) (task (suc t) c a st)) ≡ complete → r ≡ counted 0
+update-complete-only-from-zero (counted m) t c a emergency-stop ()
+update-complete-only-from-zero (counted m) t c a running  e =
+  update-complete-from ((suc t + 5) < suc a) (suc t) c a running (counted m) e
+update-complete-only-from-zero (counted m) t c a complete e =
+  update-complete-from ((suc t + 5) < suc a) (suc t) c a complete (counted m) e
+update-complete-only-from-zero failed t c a emergency-stop ()
+update-complete-only-from-zero failed t c a running  e =
+  update-complete-from ((suc t + 5) < suc a) (suc t) c a running failed e
+update-complete-only-from-zero failed t c a complete e =
+  update-complete-from ((suc t + 5) < suc a) (suc t) c a complete failed e
+
+-- An update on a 0-item state is refused: nothing is charged or written
+-- (PR #60, issue #61).
+update-zero-total-refused : (r : Reading) (c a : Nat) (st : Status) →
+  step (update r) (task zero c a st) ≡ (task zero c a st , refused)
+update-zero-total-refused (counted m) c a st = refl
+update-zero-total-refused failed      c a st = refl
+
+-- Any update: COMPLETE afterwards was there already (a refused update), or
+-- the reading was a counted zero.
+update-complete : (r : Reading) (s : TaskState) → status (after (update r) s) ≡ complete →
+  (status s ≡ complete) ⊎ (r ≡ counted 0)
+update-complete (counted m) (task zero    c a st) e = inl e
+update-complete failed      (task zero    c a st) e = inl e
+update-complete r (task (suc t) c a st) e = inr (update-complete-only-from-zero r t c a st e)
 
 -- init writes RUNNING or refuses (leaving the state): it never introduces COMPLETE.
 init-never-complete : (n : Nat) (s : TaskState) → status (after (init n) s) ≡ complete → status s ≡ complete
@@ -238,7 +270,9 @@ guarantee attempt (task t c a emergency-stop) e = inl e
 guarantee attempt (task t c a running)  e =
   inl (attempt-keeps ((t + 5) < suc a) t c a running e)
 guarantee attempt (task t c a complete) e = inl refl
-guarantee (update r) s e = inr (cong update (update-complete-only-from-zero r s e))
+guarantee (update r) s e with update-complete r s e
+... | inl p = inl p
+... | inr p = inr (cong update p)
 guarantee (verify (counted n)) s e = inl e
 guarantee (verify failed)      s e = inl e
 guarantee show   s e = inl e
@@ -247,26 +281,26 @@ guarantee show   s e = inl e
 -- Regress and refuse
 
 -- A recorded COMPLETE and a non-zero count: the engine writes RUNNING.
-regress : (t c a k : Nat) → ((t + 5) < suc a) ≡ false →
-  status (after (update (counted (suc k))) (task t c a complete)) ≡ running
-regress t c a k e = go ((t + 5) < suc a) e
+regress : (t c a k : Nat) → ((suc t + 5) < suc a) ≡ false →
+  status (after (update (counted (suc k))) (task (suc t) c a complete)) ≡ running
+regress t c a k e = go ((suc t + 5) < suc a) e
   where
   go : (b : Bool) → b ≡ false →
-       status (fst (tripOr b (task t c (suc a) complete) (measured (suc k)))) ≡ running
+       status (fst (tripOr b (task (suc t) c (suc a) complete) (measured (suc k)))) ≡ running
   go false refl = refl
 
 -- A recorded COMPLETE and no count: demoted, attempt charged, nothing derived.
-refuse-demotes : (t c a : Nat) → ((t + 5) < suc a) ≡ false →
-  step (update failed) (task t c a complete) ≡ (task t c (suc a) running , unmeasured)
-refuse-demotes t c a e = go ((t + 5) < suc a) e
+refuse-demotes : (t c a : Nat) → ((suc t + 5) < suc a) ≡ false →
+  step (update failed) (task (suc t) c a complete) ≡ (task (suc t) c (suc a) running , unmeasured)
+refuse-demotes t c a e = go ((suc t + 5) < suc a) e
   where
   go : (b : Bool) → b ≡ false →
-       tripOr b (task t c (suc a) complete) unconfirmed ≡ (task t c (suc a) running , unmeasured)
+       tripOr b (task (suc t) c (suc a) complete) unconfirmed ≡ (task (suc t) c (suc a) running , unmeasured)
   go false refl = refl
 
-nonzero-not-complete : (k : Nat) (s : TaskState) →
-  ¬ (status (after (update (counted (suc k))) s) ≡ complete)
-nonzero-not-complete k s e with update-complete-only-from-zero (counted (suc k)) s e
+nonzero-not-complete : (k t c a : Nat) (st : Status) →
+  ¬ (status (after (update (counted (suc k))) (task (suc t) c a st)) ≡ complete)
+nonzero-not-complete k t c a st e with update-complete-only-from-zero (counted (suc k)) t c a st e
 ... | ()
 
 ------------------------------------------------------------------------
@@ -285,23 +319,23 @@ attempt-charges t c a complete ns e = go ((t + 5) < suc a) e
   go false refl = refl
 
 update-charges : (r : Reading) (t c a : Nat) (st : Status) → ¬ (st ≡ emergency-stop) →
-  ((t + 5) < suc a) ≡ false → attempts (after (update r) (task t c a st)) ≡ suc a
+  ((suc t + 5) < suc a) ≡ false → attempts (after (update r) (task (suc t) c a st)) ≡ suc a
 update-charges r t c a emergency-stop ns e = absurd (ns refl)
-update-charges (counted m) t c a running  ns e = go ((t + 5) < suc a) e
+update-charges (counted m) t c a running  ns e = go ((suc t + 5) < suc a) e
   where
-  go : (b : Bool) → b ≡ false → attempts (fst (tripOr b (task t c (suc a) running) (measured m))) ≡ suc a
+  go : (b : Bool) → b ≡ false → attempts (fst (tripOr b (task (suc t) c (suc a) running) (measured m))) ≡ suc a
   go false refl = refl
-update-charges (counted m) t c a complete ns e = go ((t + 5) < suc a) e
+update-charges (counted m) t c a complete ns e = go ((suc t + 5) < suc a) e
   where
-  go : (b : Bool) → b ≡ false → attempts (fst (tripOr b (task t c (suc a) complete) (measured m))) ≡ suc a
+  go : (b : Bool) → b ≡ false → attempts (fst (tripOr b (task (suc t) c (suc a) complete) (measured m))) ≡ suc a
   go false refl = refl
-update-charges failed t c a running  ns e = go ((t + 5) < suc a) e
+update-charges failed t c a running  ns e = go ((suc t + 5) < suc a) e
   where
-  go : (b : Bool) → b ≡ false → attempts (fst (tripOr b (task t c (suc a) running) unconfirmed)) ≡ suc a
+  go : (b : Bool) → b ≡ false → attempts (fst (tripOr b (task (suc t) c (suc a) running) unconfirmed)) ≡ suc a
   go false refl = refl
-update-charges failed t c a complete ns e = go ((t + 5) < suc a) e
+update-charges failed t c a complete ns e = go ((suc t + 5) < suc a) e
   where
-  go : (b : Bool) → b ≡ false → attempts (fst (tripOr b (task t c (suc a) complete) unconfirmed)) ≡ suc a
+  go : (b : Bool) → b ≡ false → attempts (fst (tripOr b (task (suc t) c (suc a) complete) unconfirmed)) ≡ suc a
   go false refl = refl
 
 -- Past totalItems + 5 the breaker writes EMERGENCY_STOP (exit 3).
@@ -316,9 +350,9 @@ attempt-trips : (t c a : Nat) → ((t + 5) < suc a) ≡ true →
   step attempt (task t c a running) ≡ (task t c (suc a) emergency-stop , tripped)
 attempt-trips t c a = trip-on t c a running charged
 
-update-trips : (t c a m : Nat) → ((t + 5) < suc a) ≡ true →
-  step (update (counted m)) (task t c a complete) ≡ (task t c (suc a) emergency-stop , tripped)
-update-trips t c a m = trip-on t c a complete (measured m)
+update-trips : (t c a m : Nat) → ((suc t + 5) < suc a) ≡ true →
+  step (update (counted m)) (task (suc t) c a complete) ≡ (task (suc t) c (suc a) emergency-stop , tripped)
+update-trips t c a m = trip-on (suc t) c a complete (measured m)
 
 -- EMERGENCY_STOP is terminal for work: attempt and update are refused (exit 1).
 stop-refuses-attempt : (t c a : Nat) →
@@ -327,8 +361,10 @@ stop-refuses-attempt t c a = refl
 
 stop-refuses-update : (r : Reading) (t c a : Nat) →
   step (update r) (task t c a emergency-stop) ≡ (task t c a emergency-stop , refused)
-stop-refuses-update (counted m) t c a = refl
-stop-refuses-update failed      t c a = refl
+stop-refuses-update (counted m) zero    c a = refl
+stop-refuses-update (counted m) (suc t) c a = refl
+stop-refuses-update failed      zero    c a = refl
+stop-refuses-update failed      (suc t) c a = refl
 
 -- Commands that are not a deliberate reset (init, a counted init-from).
 data Work : Command → Set where
@@ -348,8 +384,10 @@ run (c ∷ cs)   s = run cs (after c s)
 stopped-fixed : {c : Command} → Work c → (t d a : Nat) →
   after c (task t d a emergency-stop) ≡ task t d a emergency-stop
 stopped-fixed w-attempt             t d a = refl
-stopped-fixed (w-update (counted m)) t d a = refl
-stopped-fixed (w-update failed)     t d a = refl
+stopped-fixed (w-update (counted m)) zero    d a = refl
+stopped-fixed (w-update (counted m)) (suc t) d a = refl
+stopped-fixed (w-update failed)     zero    d a = refl
+stopped-fixed (w-update failed)     (suc t) d a = refl
 stopped-fixed (w-verify (counted n)) t d a = refl
 stopped-fixed (w-verify failed)     t d a = refl
 stopped-fixed w-show                t d a = refl
@@ -443,10 +481,12 @@ within-preserved (init-from (counted (suc n))) s w = inr z≤n
 within-preserved (init-from failed)      s w = w
 within-preserved attempt (task t c a st) w =
   within-guarded t c a st charged charged-tot charged-att w
-within-preserved (update (counted m)) (task t c a st) w =
-  within-guarded t c a st (measured m) (measured-tot m) (measured-att m) w
-within-preserved (update failed) (task t c a st) w =
-  within-guarded t c a st unconfirmed unconfirmed-tot unconfirmed-att w
+within-preserved (update (counted m)) (task zero c a st) w = w
+within-preserved (update (counted m)) (task (suc t) c a st) w =
+  within-guarded (suc t) c a st (measured m) (measured-tot m) (measured-att m) w
+within-preserved (update failed) (task zero c a st) w = w
+within-preserved (update failed) (task (suc t) c a st) w =
+  within-guarded (suc t) c a st unconfirmed unconfirmed-tot unconfirmed-att w
 within-preserved (verify (counted n)) s w = w
 within-preserved (verify failed)      s w = w
 within-preserved show   s w = w
@@ -470,43 +510,101 @@ bounded-preserved (init-from failed)      s p = p
 bounded-preserved attempt (task t c a emergency-stop) p = p
 bounded-preserved attempt (task t c a running)  p = bounded-tripOr ((t + 5) < suc a) t c a running  charged p p
 bounded-preserved attempt (task t c a complete) p = bounded-tripOr ((t + 5) < suc a) t c a complete charged p p
-bounded-preserved (update (counted m)) (task t c a emergency-stop) p = p
-bounded-preserved (update (counted m)) (task t c a running)  p =
-  bounded-tripOr ((t + 5) < suc a) t c a running  (measured m) p (monus-≤ t m)
-bounded-preserved (update (counted m)) (task t c a complete) p =
-  bounded-tripOr ((t + 5) < suc a) t c a complete (measured m) p (monus-≤ t m)
-bounded-preserved (update failed) (task t c a emergency-stop) p = p
-bounded-preserved (update failed) (task t c a running)  p = bounded-tripOr ((t + 5) < suc a) t c a running  unconfirmed p p
-bounded-preserved (update failed) (task t c a complete) p = bounded-tripOr ((t + 5) < suc a) t c a complete unconfirmed p p
+bounded-preserved (update (counted m)) (task zero c a st) p = p
+bounded-preserved (update failed)      (task zero c a st) p = p
+bounded-preserved (update (counted m)) (task (suc t) c a emergency-stop) p = p
+bounded-preserved (update (counted m)) (task (suc t) c a running)  p =
+  bounded-tripOr ((suc t + 5) < suc a) (suc t) c a running  (measured m) p (monus-≤ (suc t) m)
+bounded-preserved (update (counted m)) (task (suc t) c a complete) p =
+  bounded-tripOr ((suc t + 5) < suc a) (suc t) c a complete (measured m) p (monus-≤ (suc t) m)
+bounded-preserved (update failed) (task (suc t) c a emergency-stop) p = p
+bounded-preserved (update failed) (task (suc t) c a running)  p = bounded-tripOr ((suc t + 5) < suc a) (suc t) c a running  unconfirmed p p
+bounded-preserved (update failed) (task (suc t) c a complete) p = bounded-tripOr ((suc t + 5) < suc a) (suc t) c a complete unconfirmed p p
 bounded-preserved (verify (counted n)) s p = p
 bounded-preserved (verify failed)      s p = p
 bounded-preserved show   s p = p
+
+-- COMPLETE stands only over a baseline of at least one item. A 0-item baseline
+-- is refused by init and init-from, and an update on a 0-item state is refused,
+-- so no command writes COMPLETE over total 0 (PR #60, issue #61). The engine's
+-- parseState refuses a state file that breaks this, as it does the other two.
+Baselined : TaskState → Set
+Baselined s = status s ≡ complete → 1 ≤ totalItems s
+
+baselined-tripOr : (b : Bool) (t c a : Nat) (st : Status) (k : Continue) →
+  Baselined (task t c (suc a) st) → Baselined (fst (k (task t c (suc a) st))) →
+  Baselined (fst (tripOr b (task t c (suc a) st) k))
+baselined-tripOr true  t c a st k p q ()
+baselined-tripOr false t c a st k p q = q
+
+-- Baselined depends only on total and status: any c and a will do.
+positive : (t c a : Nat) (st : Status) → Baselined (task (suc t) c a st)
+positive t c a st e = s≤s z≤n
+
+complete-has-baseline : (cmd : Command) (s : TaskState) → Baselined s → Baselined (after cmd s)
+complete-has-baseline (init zero)                   s p = p
+complete-has-baseline (init (suc n))                s p ()
+complete-has-baseline (init-from (counted zero))    s p = p
+complete-has-baseline (init-from (counted (suc n))) s p ()
+complete-has-baseline (init-from failed)            s p = p
+complete-has-baseline attempt (task t c a emergency-stop) p = p
+complete-has-baseline attempt (task t c a running)  p =
+  baselined-tripOr ((t + 5) < suc a) t c a running  charged (λ ()) (λ ())
+complete-has-baseline attempt (task t c a complete) p =
+  baselined-tripOr ((t + 5) < suc a) t c a complete charged p p
+complete-has-baseline (update (counted m)) (task zero c a st) p = p
+complete-has-baseline (update failed)      (task zero c a st) p = p
+complete-has-baseline (update (counted m)) (task (suc t) c a emergency-stop) p = p
+complete-has-baseline (update (counted m)) (task (suc t) c a running)  p =
+  baselined-tripOr ((suc t + 5) < suc a) (suc t) c a running  (measured m)
+    (positive t c (suc a) _) (positive t c (suc a) _)
+complete-has-baseline (update (counted m)) (task (suc t) c a complete) p =
+  baselined-tripOr ((suc t + 5) < suc a) (suc t) c a complete (measured m)
+    (positive t c (suc a) _) (positive t c (suc a) _)
+complete-has-baseline (update failed) (task (suc t) c a emergency-stop) p = p
+complete-has-baseline (update failed) (task (suc t) c a running)  p =
+  baselined-tripOr ((suc t + 5) < suc a) (suc t) c a running  unconfirmed
+    (positive t c (suc a) _) (positive t c (suc a) _)
+complete-has-baseline (update failed) (task (suc t) c a complete) p =
+  baselined-tripOr ((suc t + 5) < suc a) (suc t) c a complete unconfirmed
+    (positive t c (suc a) _) (positive t c (suc a) _)
+complete-has-baseline (verify (counted n)) s p = p
+complete-has-baseline (verify failed)      s p = p
+complete-has-baseline show                 s p = p
+
+-- The model's start state, task 0 0 0 running, satisfies it, so every run does.
+complete-has-baseline-run : (cs : List Command) (s : TaskState) → Baselined s → Baselined (run cs s)
+complete-has-baseline-run []       s p = p
+complete-has-baseline-run (c ∷ cs) s p = complete-has-baseline-run cs (after c s) (complete-has-baseline c s p)
+
+start-baselined : Baselined (task 0 0 0 running)
+start-baselined ()
 
 ------------------------------------------------------------------------
 -- The update branches are Fibre's
 
 agrees-update : (t c a m : Nat) (st : Status) → ¬ (st ≡ emergency-stop) →
-  ((t + 5) < suc a) ≡ false → after (update (counted m)) (task t c a st) ≡ fibre-update (task t c a st) m
+  ((suc t + 5) < suc a) ≡ false → after (update (counted m)) (task (suc t) c a st) ≡ fibre-update (task (suc t) c a st) m
 agrees-update t c a m emergency-stop ns e = absurd (ns refl)
-agrees-update t c a m running  ns e = go ((t + 5) < suc a) e
+agrees-update t c a m running  ns e = go ((suc t + 5) < suc a) e
   where
-  go : (b : Bool) → b ≡ false → fst (tripOr b (task t c (suc a) running) (measured m)) ≡ fibre-update (task t c a running) m
+  go : (b : Bool) → b ≡ false → fst (tripOr b (task (suc t) c (suc a) running) (measured m)) ≡ fibre-update (task (suc t) c a running) m
   go false refl = refl
-agrees-update t c a m complete ns e = go ((t + 5) < suc a) e
+agrees-update t c a m complete ns e = go ((suc t + 5) < suc a) e
   where
-  go : (b : Bool) → b ≡ false → fst (tripOr b (task t c (suc a) complete) (measured m)) ≡ fibre-update (task t c a complete) m
+  go : (b : Bool) → b ≡ false → fst (tripOr b (task (suc t) c (suc a) complete) (measured m)) ≡ fibre-update (task (suc t) c a complete) m
   go false refl = refl
 
 agrees-refuse : (t c a : Nat) (st : Status) → ¬ (st ≡ emergency-stop) →
-  ((t + 5) < suc a) ≡ false → after (update failed) (task t c a st) ≡ refuse (task t c a st)
+  ((suc t + 5) < suc a) ≡ false → after (update failed) (task (suc t) c a st) ≡ refuse (task (suc t) c a st)
 agrees-refuse t c a emergency-stop ns e = absurd (ns refl)
-agrees-refuse t c a running  ns e = go ((t + 5) < suc a) e
+agrees-refuse t c a running  ns e = go ((suc t + 5) < suc a) e
   where
-  go : (b : Bool) → b ≡ false → fst (tripOr b (task t c (suc a) running) unconfirmed) ≡ refuse (task t c a running)
+  go : (b : Bool) → b ≡ false → fst (tripOr b (task (suc t) c (suc a) running) unconfirmed) ≡ refuse (task (suc t) c a running)
   go false refl = refl
-agrees-refuse t c a complete ns e = go ((t + 5) < suc a) e
+agrees-refuse t c a complete ns e = go ((suc t + 5) < suc a) e
   where
-  go : (b : Bool) → b ≡ false → fst (tripOr b (task t c (suc a) complete) unconfirmed) ≡ refuse (task t c a complete)
+  go : (b : Bool) → b ≡ false → fst (tripOr b (task (suc t) c (suc a) complete) unconfirmed) ≡ refuse (task (suc t) c a complete)
   go false refl = refl
 
 ------------------------------------------------------------------------

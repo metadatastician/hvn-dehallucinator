@@ -28,12 +28,22 @@ cls() { case "$1" in
     k=$((k + 1)); [ "$k" -gt 1 ] && echo ','
     IFS=' ' read -ra tk <<< "$toks"; IFS=';' read -ra recs <<< "$obs"
     printf '  <<'
+    prev=0   # the total before the first step: the models start at total 0
     for i in "${!tk[@]}"; do
       [ "$i" -gt 0 ] && printf ', '
       IFS=, read -r rc tot comp att st <<< "${recs[$i]}"
       IFS=, read -r c rem arg <<< "$(cls "${tk[$i]}")"
-      # a command refused by a stopped engine (exit 1) is a stutter in Engine.tla
-      case "${tk[$i]}:$rc" in at:1|u*:1) c='"refused"'; rem=99 ;; i0:1|f0:1) c='"refusedzero"'; rem=99 ;; esac
+      # A refused command (exit 1) leaves the state: a stutter in Engine.tla,
+      # which TraceCheck.tla accepts only where the model's own guard is off.
+      # update on a 0-item state; init 0; init-from measuring 0 (rem pinned
+      # to 0); otherwise a stopped engine.
+      case "${tk[$i]}:$rc:$prev" in
+        u*:1:0) c='"refusedupd0"'; rem=99 ;;
+        at:1:*|u*:1:*) c='"refused"'; rem=99 ;;
+        i0:1:*) c='"refusedinit0"'; rem=99 ;;
+        f0:1:*) c='"refusedinitfrom0"'; rem=0 ;;
+      esac
+      prev="$tot"
       printf '<<%s, %s, %s, %s, "%s", %s, %s>>' "$c" "$tot" "$comp" "$att" "$st" "$rem" "$arg"
     done
     printf '>>'

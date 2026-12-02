@@ -7,8 +7,8 @@
 #   1. TLC (tla2tools.jar) is fetched at a pinned release into _build/tools and
 #      its SHA-256 checked; a mismatch deletes the jar and fails, never runs it;
 #   2. Engine.cfg — the engine as it is — must model-check with no error:
-#      TypeOK, Guarantee, MeasuresTheTarget, GuaranteeBound, Budget and
-#      CompletedBounded as invariants, CompleteOnlyFromZeroCount and
+#      TypeOK, Guarantee, MeasuresTheTarget, GuaranteeBound, Budget,
+#      CompletedBounded and CompleteNeedsTotal as invariants, CompleteOnlyFromZeroCount and
 #      StopTerminal as properties;
 #   3. Original.cfg — the same model plus the root-commit engine's
 #      caller-asserted `update <remaining>` — must FAIL with Guarantee
@@ -99,5 +99,16 @@ if [ "$rc" -eq 0 ] || ! grep -q 'Invariant GuaranteeBound is violated' "$log"; t
 fi
 sed -n '/The behavior up to this point is:/,/^$/p;/UpdateOtherTarget/,/^$/p' "$log" | sed 's/^/  /' | head -24
 echo "  PASS: GuaranteeBound violated, as it must be"
+
 echo
-echo "RESULT: PASS -- engine model checked; original engine and caller-chosen target refuted"
+echo "=== ZeroUpdate.cfg: update on a 0-item state (negative control, issue #61) ==="
+log="$meta/zeroupdate.log"; rc="$(tlc ZeroUpdate.cfg "$log")"
+if [ "$rc" -eq 0 ] || ! grep -q 'Invariant CompleteNeedsTotal is violated' "$log"; then
+  cat "$log"
+  echo "FAIL: an update on a 0-item state was not refuted; the model cannot see the zero-baseline guard" >&2
+  exit 1
+fi
+sed -n '/The behavior up to this point is:/,/^$/p;/UpdateMeasured/,/^$/p' "$log" | sed 's/^/  /' | head -24
+echo "  PASS: CompleteNeedsTotal violated, as it must be"
+echo
+echo "RESULT: PASS -- engine model checked; original engine, caller-chosen target and 0-item update refuted"

@@ -8,9 +8,13 @@
 # records what it did. Every trace starts with `init 2`; then:
 #   * all sequences of three tokens from the alphabet below (exhaustive);
 #   * the same, but with a first token that sets the baseline to 1 or 3
-#     (i1 i3 f1 f3), so that every baseline 0..3 is tried;
-#   * hand-written traces: the breaker at each baseline, regression, refusal,
-#     demotion and recovery;
+#     (i1 i3 f1 f3), so that baselines 1, 2 and 3 are tried (a baseline of 0
+#     is refused: `i0` and `f0` leave the state as it was);
+#   * hand-written traces: the breaker at baselines 1, 2 and 3, regression,
+#     refusal, demotion and recovery;
+#   * traces from a hand-written 0-item state (0/0/0/RUNNING, no `init 2`):
+#     `update` is refused there (exit 1, untouched; issue #61), `attempt` is
+#     charged and can trip the breaker, and a reset leaves it;
 #   * DIFF_RANDOM (default 300) seeded pseudo-random sequences of 14 tokens.
 #
 # Tokens:  i<n> init n | f<n> init-from, verifier counts n | ff init-from,
@@ -62,9 +66,17 @@ run_token() { # run_token <token>; prints the exit code
   echo "$rc"
 }
 
-trace() { # trace <token>...; appends one line to $out
-  local toks=("i2" "$@") obs="" rc L
+trace() { trace_from i2 "$@"; }
+
+# trace_from i2 <token>...: start with `init 2`. trace_from zero <token>...:
+# start from a hand-written 0-item state, the models' start state
+# (EngineCore: task 0 0 0 running; Engine.tla: Init with total = 0).
+trace_from() {
+  local from="$1"; shift
+  local toks=("$@") obs="" rc L
   rm -f "$root/state/state.txt"
+  if [ "$from" = i2 ]; then toks=("i2" "$@")
+  else printf '0\n0\n0\nRUNNING\n%s\n' "$T" > "$root/state/state.txt"; fi
   for t in "${toks[@]}"; do
     rc="$(run_token "$t")"
     mapfile -t L < "$root/state/state.txt"
@@ -98,6 +110,13 @@ trace f3 u1 at at at at at at at at at at i3 at
 trace vf u0 vf un vf
 trace u1 un u0 un st vf
 trace at at at at at at at at vf un vf
+# 2b. from a hand-written 0-item state: update refused, attempt charged, the
+# breaker at total 0, and the resets that leave it (issue #61)
+trace_from zero u0 u1 uf un st v1 vf
+trace_from zero at u0 at u3 st
+trace_from zero i0 f0 u0 i2 u0
+trace_from zero f0 ff u0 f2 u1 u0
+trace_from zero at at at at at at u0 uf at i1 u0
 # 3. seeded pseudo-random
 seed=20261026; n="${DIFF_RANDOM:-300}"
 for ((k = 0; k < n; k++)); do
