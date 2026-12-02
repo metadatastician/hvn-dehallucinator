@@ -108,7 +108,8 @@ verifierOf  root = root </> "engine" </> "verify_register.sh"
 
 -- A state file is five lines: totalItems, completed, attempts, status, target.
 -- Every field is checked, and so are the relations the engine itself keeps
--- (completed <= totalItems <= maxTotal, attempts <= totalItems + attemptSlack + 1),
+-- (completed <= totalItems <= maxTotal, attempts <= totalItems + attemptSlack + 1,
+-- COMPLETE only over a baseline of at least 1 item),
 -- so a hand-edited or truncated file is refused rather than acted on.
 parseState :: String -> Either String State
 parseState raw = case lines raw of
@@ -138,6 +139,13 @@ parseState raw = case lines raw of
             Left ("totalItems: above the bound " ++ show maxTotal)
         | completed st > totalItems st =
             Left "completed: greater than totalItems"
+        -- COMPLETE over a 0-item baseline is vacuous, and `update` refuses a
+        -- 0-item state, so such a record could never be re-measured: it would
+        -- report COMPLETE for ever while the target held work (found
+        -- 2026-12-02, issue #61). The engine never writes one
+        -- (EngineCore.complete-has-baseline), so a file that holds one is refused.
+        | status st == statusComplete && totalItems st == 0 =
+            Left "status: COMPLETE with totalItems 0 is vacuous; set a baseline with `init` or `init-from`"
         | attempts st > totalItems st + attemptSlack + 1 =
             Left "attempts: beyond what the circuit breaker allows"
         | otherwise = Right st
