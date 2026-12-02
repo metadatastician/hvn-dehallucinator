@@ -8,6 +8,25 @@ https://semver.org/spec/v2.0.0.html[Semantic Versioning].
 
 === [Unreleased]
 
+==== Changed
+
+* *Verifier output format* (ADR 0004): a verifier called with the baseline N
+  must print `<remaining> <N>`. `engine/verify_register.sh` now echoes N. A
+  verifier that prints one number reads as no count (exit 4) on `update` and
+  `verify` until it echoes N.
+* *State format* (ADR 0004): the state file gains a sixth line, the bound
+  verifier name. A 5-line state is refused; set the baseline again with
+  `init-from <targetdir>`.
+* *Verifier bound at the baseline* (ADR 0004): `init` and `init-from` take
+  `--verifier <name>` (default `rescript`), from a fixed allowlist
+  (`engine/verifiers.allow`, shipped empty). `init-from` with a verifier
+  declared `needs-n` is refused.
+
+==== Security
+
+* A state file holding `COMPLETE` over a 0-item baseline is refused: since the
+  0-item `update` refusal, such a record could never be re-measured (#61).
+
 ==== Fixed
 
 * Restore the modular `just` recipes removed by the root-layout refactor, so

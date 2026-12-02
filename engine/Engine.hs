@@ -107,8 +107,13 @@ allowFileOf root = root </> "engine" </> "verifiers.allow"
 -- The verifier is bound at the baseline by NAME, from a fixed allowlist in the
 -- root, never in the target (docs/decisions/0004-verifier-bound-at-baseline.adoc).
 -- `rescript` is built in and maps to engine/verify_register.sh; further names
--- come from engine/verifiers.allow, one `<name> <path>` per line (`#` comments).
--- The file is read on every command, so removing a line revokes a verifier.
+-- come from engine/verifiers.allow, one `<name> <path> [needs-n]` per line (`#`
+-- comments). `needs-n` declares that the verifier cannot measure without the
+-- baseline N, so it cannot set one: `init-from` with it is refused. The file is
+-- read on every command, so removing a line revokes a verifier.
+--
+-- A verifier entry: its path, and whether it needs N.
+data Entry = Entry { entryPath :: FilePath, needsN :: Bool }
 
 defaultVerifier :: String
 defaultVerifier = "rescript"
@@ -134,24 +139,27 @@ validVerifierPath p =
         (a, [])       -> [a]
         (a, _ : rest) -> a : splitSlash rest
 
-readAllowlist :: FilePath -> IO (Either String [(String, FilePath)])
+readAllowlist :: FilePath -> IO (Either String [(String, Entry)])
 readAllowlist root = do
     let f = allowFileOf root
     ok <- doesFileExist f
     extra <- if not ok then return (Right []) else do
         raw <- readFile f
         length raw `seq` return (mapM entry (filter keep (zip [1 :: Int ..] (lines raw))))
-    return $ extra >>= \es -> check (("rescript", builtinVerifierPath) : es)
+    return $ extra >>= \es -> check (("rescript", Entry builtinVerifierPath False) : es)
   where
     keep (_, l) = let t = trim l in not (null t) && take 1 t /= "#"
     entry (i, l) = case words l of
-        [n, p] | not (validName n) ->
-                   Left ("verifiers.allow line " ++ show i ++ ": malformed name " ++ show n)
-               | not (validVerifierPath p) ->
-                   Left ("verifiers.allow line " ++ show i ++ ": path " ++ show p
-                         ++ " is not under engine/ (or has `..`)")
-               | otherwise -> Right (n, p)
-        _ -> Left ("verifiers.allow line " ++ show i ++ ": expected `<name> <path>`")
+        [n, p]            -> named i n p False
+        [n, p, "needs-n"] -> named i n p True
+        _ -> Left ("verifiers.allow line " ++ show i ++ ": expected `<name> <path> [needs-n]`")
+    named i n p k
+        | not (validName n) =
+            Left ("verifiers.allow line " ++ show i ++ ": malformed name " ++ show n)
+        | not (validVerifierPath p) =
+            Left ("verifiers.allow line " ++ show i ++ ": path " ++ show p
+                  ++ " is not under engine/ (or has `..`)")
+        | otherwise = Right (n, Entry p k)
     check es
         | length names /= length (nubOrd names) =
             Left "verifiers.allow: a name is listed twice, or `rescript` is redefined"
@@ -159,8 +167,8 @@ readAllowlist root = do
       where names = map fst es
     nubOrd = foldr (\x acc -> if x `elem` acc then acc else x : acc) []
 
--- Resolve a bound name to the script the engine will run.
-resolveVerifier :: FilePath -> String -> IO (Either String FilePath)
+-- Resolve a bound name to the script the engine will run, and its arity.
+resolveVerifier :: FilePath -> String -> IO (Either String Entry)
 resolveVerifier root name
     | not (validName name) = return (Left ("verifier name is malformed: " ++ show name))
     | otherwise = readAllowlist root >>= \al -> case al of
@@ -168,10 +176,10 @@ resolveVerifier root name
         Right es -> case lookup name es of
             Nothing -> return (Left ("verifier " ++ show name ++ " is not on the allowlist ("
                                      ++ allowFileOf root ++ ")"))
-            Just p -> do
+            Just (Entry p k) -> do
                 let full = root </> p
                 ok <- doesFileExist full
-                return $ if ok then Right full
+                return $ if ok then Right (Entry full k)
                     else Left ("verifier " ++ show name ++ " is listed but missing: " ++ full)
 
 -- ------------------------------------------------------------ parsing ------
@@ -269,9 +277,11 @@ badTarget = any isControl
 -- The sole source of truth about progress.
 
 -- runVerifier root name target baseline: run the bound verifier on the bound
--- target. With a baseline N the call is `bash <path> <target> <N>`; without
--- one (`init-from`, setting it) the call has no N (ADR 0004). What an N
--- mismatch refuses is an open owner question (ADR 0004, decision 4).
+-- target (ADR 0004). With a baseline N the call is `bash <path> <target> <N>`
+-- and the verifier must print `<remaining> <N>`: an echoed N that is not the
+-- baseline is no count (the verifier measured against something else). Without
+-- one (`init-from`, setting it) the call has no N and the verifier prints
+-- `<remaining>`; a verifier declared `needs-n` is never called without N.
 runVerifier :: FilePath -> String -> FilePath -> Maybe Int -> IO (Either String Int)
 runVerifier root name target baseline = do
     okT <- doesDirectoryExist target
@@ -279,15 +289,26 @@ runVerifier root name target baseline = do
     if not okT then return (Left ("target directory does not exist: " ++ target))
     else case rv of
       Left e -> return (Left e)
-      Right path -> do
+      Right (Entry _ True) | Nothing <- baseline ->
+        return (Left ("verifier " ++ show name ++ " is declared needs-n and cannot run without a baseline"))
+      Right (Entry path _) -> do
         r <- try (readProcessWithExitCode "bash" (path : target : maybe [] (pure . show) baseline) "")
         return $ case r of
             Left e -> Left ("verifier failed to run: " ++ show (e :: SomeException))
-            Right (ExitSuccess, out, _) ->
-                maybe (Left ("verifier did not print a natural number: " ++ show out))
-                      Right (natural (trim out))
+            Right (ExitSuccess, out, _) -> reading (words out)
             Right (code, _, err) ->
                 Left ("verifier exited " ++ show code ++ ": " ++ trim err)
+  where
+    reading ws = case (baseline, map natural ws) of
+        (Nothing, [Just n]) -> Right n
+        (Just b, [Just n, Just e])
+            | e == b    -> Right n
+            | otherwise -> Left ("verifier echoed N = " ++ show e ++ ", not the baseline "
+                                 ++ show b ++ " (echo mismatch): it measured against another N")
+        (Nothing, _) -> Left ("verifier did not print one natural number (no baseline yet): "
+                              ++ show (unwords ws))
+        (Just b, _)  -> Left ("verifier did not print `<remaining> " ++ show b ++ "`: "
+                              ++ show (unwords ws))
 
 -- ------------------------------------------------------------ witness ------
 -- When the engine regresses or refuses, it cites the blind-spot witness rather
@@ -383,7 +404,7 @@ announceRebind root new = do
 initExplicit :: FilePath -> Int -> FilePath -> String -> IO ()
 initExplicit root total dir vname
     | total == 0 = die zeroBaseline
-    | otherwise = bindVerifier root vname >> bindTarget dir >>= \b -> case b of
+    | otherwise = bindVerifier root False vname >> bindTarget dir >>= \b -> case b of
     Left e  -> die ("cannot bind a target: " ++ e)
     Right t -> do
         announceRebind root t
@@ -394,9 +415,15 @@ initExplicit root total dir vname
 -- The verifier a baseline binds must resolve now: a malformed or unlisted
 -- name, a bad allowlist, or a missing script is refused (exit 1, state
 -- untouched; ADR 0004).
-bindVerifier :: FilePath -> String -> IO ()
-bindVerifier root vname = resolveVerifier root vname >>=
-    either (\e -> die ("cannot bind a verifier: " ++ e ++ " (state untouched)")) (const (return ()))
+-- `init-from` sets the baseline by measuring, so a verifier declared needs-n
+-- (one that cannot measure without N) cannot serve it.
+bindVerifier :: FilePath -> Bool -> String -> IO ()
+bindVerifier root measuring vname = resolveVerifier root vname >>= \rv -> case rv of
+    Left e -> die ("cannot bind a verifier: " ++ e ++ " (state untouched)")
+    Right (Entry _ True) | measuring ->
+        die ("cannot set a baseline by measuring with " ++ show vname ++ ": it is declared \
+             \needs-n; use `init <n> <targetdir> --verifier " ++ vname ++ "` (state untouched)")
+    Right _ -> return ()
 
 -- A baseline of 0 items is not a baseline: with nothing to do, "0 remaining" is
 -- true of any target (a wrong path, an empty checkout), so COMPLETE would be
@@ -408,7 +435,7 @@ zeroBaseline = "a baseline of 0 items makes COMPLETE vacuous; nothing to measure
 -- | Set the baseline by measuring the target, and bind it. A failed
 -- measurement leaves the state untouched (exit 1).
 initMeasured :: FilePath -> FilePath -> String -> IO ()
-initMeasured root dir vname = bindVerifier root vname >> bindTarget dir >>= \b -> case b of
+initMeasured root dir vname = bindVerifier root True vname >> bindTarget dir >>= \b -> case b of
     Left e  -> die ("cannot bind a target: " ++ e)
     Right t -> runVerifier root vname t Nothing >>= \r -> case r of
         Left e  -> die ("cannot set a baseline without a measurement: " ++ e)

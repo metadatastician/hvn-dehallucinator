@@ -6,9 +6,11 @@ Date: 2026-12-02
 
 == Status
 
-Proposed. Owner ruling 2026-12-02 (option A of the scope question in PR #60):
-a pluggable verifier bound at the baseline, keeping option B's boundary (no
-verifier that executes target code) until a sandbox exists.
+Proposed. Owner rulings 2026-12-02: option A of the scope question in PR #60
+(a pluggable verifier bound at the baseline, keeping option B's boundary: no
+verifier that executes target code until a sandbox exists); and, for the N
+check, declared arity together with an echo check, with no refusal of a count
+above the baseline.
 
 == Context
 
@@ -33,17 +35,22 @@ the baseline, and never again.
    use only the bound name. Without `--verifier` the name is `rescript`.
 2. *The allowlist is fixed and lives in the root, never in the target.*
    `rescript` is built into the engine and maps to `engine/verify_register.sh`.
-   Further names come from `engine/verifiers.allow`, one `<name> <path>` per
-   line. The name matches `[a-z][a-z0-9-]*` (at most 32 characters). The path
+   Further names come from `engine/verifiers.allow`, one
+   `<name> <path> [needs-n]` per line. `needs-n` declares that the verifier
+   cannot measure without the baseline N (a claim verifier: N is the claim). The name matches `[a-z][a-z0-9-]*` (at most 32 characters). The path
    is relative to the root, lies under `engine/`, and has no `..` component and
    no control character. A name may not appear twice, and `rescript` may not
    be redefined. The file is read on every command, so removing a line revokes
    that verifier for an existing state.
-3. *Protocol.* The engine runs `bash <path> <target> <N>`, where N is the
-   bound baseline (totalItems). For `init-from` there is no baseline yet, so
-   the call is `bash <path> <target>`, and a verifier that needs N cannot set
-   a baseline by measuring. The verifier prints one natural number, the
-   remaining count, and exits 0. Anything else is no count.
+3. *Protocol, and an OUTPUT-FORMAT CHANGE.* The engine runs
+   `bash <path> <target> <N>`, where N is the bound baseline (totalItems), and
+   the verifier must print `<remaining> <N>`: the remaining count, then the N
+   it was given, echoed back. `engine/verify_register.sh` now does this; any
+   verifier that printed one number must now echo N, or every update and
+   verify through it is no count. For `init-from` there is no baseline yet, so
+   the call is `bash <path> <target>` and the verifier prints `<remaining>`
+   alone. Anything else is no count. A verifier declared `needs-n` is never
+   called without N.
 4. *Refusals, each with a must-fail test:*
    * at `init` and `init-from`, the state is untouched and the exit code is 1
      when: the name is malformed; the name is not on the allowlist; the
@@ -52,15 +59,20 @@ the baseline, and never again.
    * at `update` and `verify`, the bound name no longer resolves (revoked,
      file missing): no count, exit 4, the attempt is charged, and a recorded
      COMPLETE is demoted, as for any failed measurement;
-   * *N mismatch*: OPEN, for the owner. Refusing a count above the baseline
-     (remaining > N) was built and measured: it turns the Incident replay
-     (baseline 16, 15,272 survivors) from a regress with the blind-spot
-     witness into an unmeasured update, which rewrites HD-W and the
-     `incident` lemmas. It is not in this change. The candidates are a
-     declared arity (an allowlist entry says its verifier needs N, and
-     `init-from` with such a verifier is refused; recommended), an echo
-     protocol (the verifier prints its N back and a mismatch is no count), or
-     the remaining > N refusal;
+   * *declared arity*: `init-from` with a verifier declared `needs-n` is
+     refused (exit 1, state untouched): a claim cannot be measured into a
+     baseline. The engine checks this when binding, and again before running
+     a verifier, so a needs-n verifier is never called without N;
+   * *echo mismatch*: an echoed N that is not the baseline, or output that
+     does not echo N at all, is no count (exit 4, the attempt is charged, a
+     recorded COMPLETE is demoted). It catches a verifier that measured
+     against an N it got from somewhere else, for example by reading the
+     state file;
+   * a count above the baseline is NOT refused. That rule was built and
+     measured: it turned the Incident replay (baseline 16, 15,272 survivors)
+     from a regress with the blind-spot witness into an unmeasured update,
+     rewriting HD-W and the `incident` lemmas. The owner kept the Incident as
+     it is;
    * `parseState` refuses a 5-line state file (it predates the bound verifier)
      and a sixth line that is not a well-formed name, as it refused 4-line
      files when the target was bound.
@@ -85,11 +97,15 @@ a container, or a Guix shell with `--container`.
 * One invariant covers every claim shape: COMPLETE comes only from a bound,
   independent measurement that reads zero. ReScript migration is one verifier.
 * The verifier learns N from the engine, so it never reads the state file.
+  The echo makes that checkable rather than a convention.
 * The models absorb the change. A reading is still a reading: an unresolvable
   verifier is a failed reading. The binding refusal is one more refused `init`.
 
 === Negative
 
+* The verifier output format changes: `<remaining> <N>`. A third-party or
+  local verifier written for the old one-number format reads as no count
+  until it echoes N.
 * The state format gains a line. Existing 5-line states are refused and must
   be re-baselined, as the 4-line ones were.
 * The allowlist is only a list. A listed script is trusted, so review of

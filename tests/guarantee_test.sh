@@ -166,11 +166,11 @@ echo "== the verifier is bound at the baseline (ADR 0004) =="
 A="$WORK/root/engine/verifiers.allow"
 # A listed verifier that proves it was given N: it prints N - 3, so it reads 0
 # (COMPLETE) only when the engine passes the baseline 3, and fails without it.
-printf '#!/usr/bin/env bash\n[ $# -eq 2 ] || { echo "no N" >&2; exit 2; }\necho $(( $2 - 3 ))\n' \
+printf '#!/usr/bin/env bash\n[ $# -eq 2 ] || { echo "no N" >&2; exit 2; }\necho $(( $2 - 3 )) $2\n' \
     > "$WORK/root/engine/needs-n.sh"
 # One that records how it was called, for init-from (no N).
 printf '#!/usr/bin/env bash\necho "$#" > "%s/argc"\necho 2\n' "$WORK" > "$WORK/root/engine/argc.sh"
-printf '# test allowlist\nneeds-n engine/needs-n.sh\nargc engine/argc.sh\ngone engine/gone.sh\n' > "$A"
+printf '# test allowlist\nneeds-n engine/needs-n.sh needs-n\nargc engine/argc.sh\ngone engine/gone.sh\n' > "$A"
 $ENGINE init 7 "$WORK/dirty" >/dev/null 2>&1; before="$(snapshot)"
 for v in nosuch Bad ../x ''; do
     $ENGINE init 3 "$WORK/dirty" --verifier "$v" >/dev/null 2>&1; rc=$?
@@ -211,6 +211,35 @@ chk "...and says to set the baseline again" "$(printf '%s' "$out" | grep -c 'pre
 printf '3\n0\n0\nRUNNING\n%s\n../x\n' "$DIRTY" > "$WORK/root/state/state.txt"
 $ENGINE status >/dev/null 2>&1
 chk "a malformed verifier line is refused (exit 1)"  "$?" "1"
+# Declared arity (needs-n) and the echo check (owner ruling 2026-12-02).
+printf '# test allowlist\nneeds-n engine/needs-n.sh needs-n\nwrong-n engine/wrong-n.sh\nno-echo engine/no-echo.sh\nlenient engine/lenient.sh needs-n\n' > "$A"
+# Declared needs-n, but it would count without N: only the engine can refuse it.
+printf '#!/usr/bin/env bash\nif [ $# -eq 2 ]; then echo 0 "$2"; else echo 5; fi\n' > "$WORK/root/engine/lenient.sh"
+printf '#!/usr/bin/env bash\necho 0 999\n' > "$WORK/root/engine/wrong-n.sh"
+printf '#!/usr/bin/env bash\necho 0\n' > "$WORK/root/engine/no-echo.sh"
+$ENGINE init 7 "$WORK/dirty" >/dev/null 2>&1; before="$(snapshot)"
+$ENGINE init-from "$WORK/clean" --verifier lenient >/dev/null 2>&1
+chk "init-from with a needs-n verifier is refused (exit 1)" "$?" "1"
+chk "...and leaves the state untouched"              "$(snapshot)" "$before"
+printf 'x engine/argc.sh needs-m\n' >> "$A"
+$ENGINE init 3 "$WORK/clean" --verifier needs-n >/dev/null 2>&1
+chk "an allowlist line with an unknown third field refuses every binding (exit 1)" "$?" "1"
+sed -i '$d' "$A"
+$ENGINE init 3 "$WORK/clean" --verifier needs-n >/dev/null 2>&1; $ENGINE update >/dev/null 2>&1
+chk "a needs-n verifier binds with init and reads COMPLETE" "$(field 4)" "COMPLETE"
+$ENGINE init 3 "$WORK/clean" --verifier wrong-n >/dev/null 2>&1
+printf '3\n3\n0\nCOMPLETE\n%s\nwrong-n\n' "$(cd "$WORK/clean" && pwd -P)" > "$WORK/root/state/state.txt"
+$ENGINE update >/dev/null 2>&1; rc=$?
+chk "an echoed N that is not the baseline is no count: exit 4, attempt charged, COMPLETE demoted" \
+    "$rc/$(field 3)/$(field 4)" "4/1/RUNNING"
+$ENGINE verify >/dev/null 2>&1
+chk "verify with an echo mismatch: exit 4"           "$?" "4"
+$ENGINE init 3 "$WORK/clean" --verifier no-echo >/dev/null 2>&1; $ENGINE update >/dev/null 2>&1
+chk "a verifier that does not echo N is no count (exit 4)" "$?/$(field 4)" "4/RUNNING"
+mkdir -p "$WORK/three"; for f in A B C; do printf 'x\n' > "$WORK/three/$f.res"; done
+chk "verify_register.sh echoes the N it was given"  "$(bash "$WORK/root/engine/verify_register.sh" "$WORK/three" 7)" "3 7"
+chk "...and prints the count alone without one (init-from)" "$(bash "$WORK/root/engine/verify_register.sh" "$WORK/three")" "3"
+
 rm -f "$A"
 
 printf '\n%s\n' "PASS=$pass FAIL=$fail"

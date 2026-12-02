@@ -5,6 +5,11 @@
 # This is the ONLY authority on progress. Engine.hs derives `remaining` from
 # this script's output; no caller may assert it. See README "The Guarantee".
 #
+# Usage: verify_register.sh <target> [N]. Output (ADR 0004): `<remaining> <N>`
+# when the engine passes the baseline N, `<remaining>` alone when it does not
+# (init-from, which sets the baseline). The echo lets the engine check that the
+# count was taken against its own baseline.
+#
 # Exit codes: 0 = counted (count on stdout) | 2 = usage/target error
 set -uo pipefail
 
@@ -45,4 +50,4 @@ find "$TARGET_DIR" \
         -o -name "*.resi" \
         -o -name "bsconfig.json" \
         -o -name "rescript.json" \
-       \) -print \) 2>/dev/null | wc -l
+       \) -print \) 2>/dev/null | wc -l | { read -r n; echo "$n${2:+ $2}"; }

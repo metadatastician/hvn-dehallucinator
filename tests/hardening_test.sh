@@ -100,14 +100,14 @@ liar() { # liar <dir> <script body>: a checkout whose verifier is replaced
     checkout "$1"; printf '#!/usr/bin/env bash\n%s\n' "$2" > "$1/engine/verify_register.sh"
     HARVARD_ROOT="$1" runghc "$1/engine/Engine.hs" init 3 "$WORK/clean" >/dev/null 2>&1
 }
-liar "$WORK/liar" 'echo lots'
+liar "$WORK/liar" 'echo lots $2'
 out="$(HARVARD_ROOT="$WORK/liar" runghc "$WORK/liar/engine/Engine.hs" update 2>&1)"; rc=$?
 chk "a verifier that prints no integer: exit 4"          "$rc" "4"
 chk "  ... the attempt is charged, nothing derived"      "$(tr '\n' '/' < "$WORK/liar/state/state.txt")" "3/0/1/RUNNING/$C/rescript/"
-liar "$WORK/neg" 'echo -2'
+liar "$WORK/neg" 'echo -2 $2'
 out="$(HARVARD_ROOT="$WORK/neg" runghc "$WORK/neg/engine/Engine.hs" update 2>&1)"; rc=$?
 chk "a verifier that prints a negative count: exit 4, completed stays within total" "$rc/$(tr '\n' '/' < "$WORK/neg/state/state.txt")" "4/3/0/1/RUNNING/$C/rescript/"
-liar "$WORK/crash" 'echo 0; exit 3'
+liar "$WORK/crash" 'echo 0 $2; exit 3'
 out="$(HARVARD_ROOT="$WORK/crash" runghc "$WORK/crash/engine/Engine.hs" update 2>&1)"; rc=$?
 chk "a verifier that prints 0 but exits non-zero: exit 4, not COMPLETE" "$rc/$(sed -n 4p "$WORK/crash/state/state.txt")" "4/RUNNING"
 HARVARD_ROOT="$WORK/crash" runghc "$WORK/crash/engine/Engine.hs" verify >/dev/null 2>&1; rc=$?

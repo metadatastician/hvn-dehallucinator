@@ -15,7 +15,9 @@
 #    (b) an engine whose breaker slack is 6, (c) an engine that keeps COMPLETE
 #    when the verifier fails, (d) an engine that accepts `init 0`, (e) one that
 #    accepts `init-from` measuring 0, (f) one that runs `update` on a 0-item
-#    state, (g) one that binds a verifier not on the allowlist (ADR 0004);
+#    state, (g) one that binds a verifier not on the allowlist, (h) one that
+#    ignores the echoed N, (i) one that lets init-from use a needs-n verifier
+#    (ADR 0004);
 #    and TLC must fail to replay the engine on an Engine.tla that lost
 #    a zero-baseline guard (init, init-from, update; issue #61).
 #    A comparison that cannot fail proves nothing.
@@ -99,6 +101,8 @@ mutant "init 0 accepted"          's/    | total == 0 = die zeroBaseline/    | F
 mutant "init-from 0 accepted"     's/            | n == 0 -> die/            | False -> die/'
 mutant "update on 0-total accepted" 's/    when (totalItems st0 == 0) \$ die/    when False $ die/'
 mutant "unlisted verifier accepted" 's/        Right es -> case lookup name es of/        Right es -> case lookup defaultVerifier es of/'
+mutant "echo not checked" 's/            | e == b    -> Right n/            | True      -> Right n/'
+mutant "needs-n init-from accepted" 's/    Right (Entry _ True) | measuring ->/    Right (Entry _ True) | False ->/;s/      Right (Entry _ True) | Nothing <- baseline ->/      Right (Entry _ True) | False ->/'
 
 # Model mutants: a model that loses a zero-baseline guard must FAIL to replay the
 # engine's refusals (issue #61). TraceCheck.tla accepts a refusal only where the
