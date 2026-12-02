@@ -33,9 +33,16 @@ Act == \/ Rec[1] = "init"     /\ InitN /\ total' = Rec[7]
        \* refuseIfStopped: Engine.tla has no action for a stopped engine, so the
        \* engine refusing (exit 1, state untouched) is a stuttering step.
        \/ Rec[1] = "refused"  /\ status = Stop /\ UNCHANGED vars
-       \* a zero baseline (init 0, init-from measuring 0) is refused: exit 1, state
-       \* untouched, also a stuttering step (PR #60).
-       \/ Rec[1] = "refusedzero" /\ UNCHANGED vars
+       \* A zero baseline (init 0, init-from measuring 0; PR #60) and an update
+       \* on a 0-item state (issue #61) are refused: exit 1, state untouched,
+       \* also stuttering steps. Each is accepted only where the model itself
+       \* has the action disabled, so a model that lost its guard cannot replay
+       \* the refusal (tests/difftest.sh, model mutants).
+       \/ Rec[1] = "refusedinit0"     /\ ~ENABLED (InitN /\ total' = 0) /\ UNCHANGED vars
+       \/ Rec[1] = "refusedinitfrom0" /\ ~ENABLED InitFrom /\ UNCHANGED vars
+       \/ Rec[1] = "refusedupd0"      /\ total = 0
+                                     /\ ~ENABLED (UpdateMeasured \/ UpdateFailed)
+                                     /\ UNCHANGED vars
 
 TInit == Init /\ tid \in 1 .. Len(Tr) /\ ptr = 0
 

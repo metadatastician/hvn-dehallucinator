@@ -46,7 +46,8 @@ CONSTANTS
     MinRemaining,  \* smallest surviving count at the start (Original.cfg: 1, as in the Incident)
     Slack,         \* attemptSlack in Engine.hs (5)
     Original,      \* TRUE: add the original, caller-asserted update
-    OtherTarget    \* TRUE: add `update <dir>` measuring a directory the caller chose
+    OtherTarget,   \* TRUE: add `update <dir>` measuring a directory the caller chose
+    ZeroUpdate     \* TRUE: drop the 0-item guard on update (the model before issue #61)
 
 VARIABLES total, completed, attempts, status, remaining, lastCount, lastWorld
 
@@ -90,6 +91,16 @@ Init == /\ remaining \in MinRemaining .. MaxRemaining
 World == /\ remaining' \in Counts
          /\ UNCHANGED <<total, completed, attempts, status, lastCount, lastWorld>>
 
+(* --- a 0-item state: update is refused ------------------------------------ *)
+(* `update` on a state whose total is 0 is refused before anything is       *)
+(* charged (engine exit 1, state untouched; PR #60, issue #61). Init still   *)
+(* allows total = 0, the start placeholder or a hand-written state file, so *)
+(* the update actions need total >= 1; the refusal is a stuttering step,    *)
+(* replayed by TraceCheck.tla as "refusedupd0". ZeroUpdate = TRUE drops the *)
+(* guard, and TLC must then refute CompleteNeedsTotal (ZeroUpdate.cfg).     *)
+
+Baselined == ZeroUpdate \/ total >= 1
+
 (* --- refuseIfStopped, then bumpOrTrip ------------------------------------ *)
 
 Trips == attempts + 1 > total + Slack
@@ -105,6 +116,7 @@ Attempt ==
 
 \* update: the verifier runs on the bound target and reports its `remaining`.
 UpdateMeasured ==
+    /\ Baselined
     /\ status # Stop
     /\ IF Trips THEN Trip
        ELSE /\ attempts' = attempts + 1
@@ -116,6 +128,7 @@ UpdateMeasured ==
 
 \* update: the verifier fails, so there is no count; COMPLETE is demoted.
 UpdateFailed ==
+    /\ Baselined
     /\ status # Stop
     /\ IF Trips THEN Trip
        ELSE /\ attempts' = attempts + 1
@@ -135,6 +148,7 @@ UpdateAsserted ==
 \* attempt is charged and the count is real; it is just not the target's.
 UpdateOtherTarget ==
     /\ OtherTarget
+    /\ Baselined
     /\ status # Stop
     /\ IF Trips THEN Trip
        ELSE \E c \in Counts :
@@ -164,6 +178,10 @@ GuaranteeBound == status = Complete => lastWorld = {0}
 Budget == status # Stop => attempts <= total + Slack
 
 CompletedBounded == completed <= total
+
+\* COMPLETE stands only over a baseline of at least one item: a 0-item
+\* baseline is refused, and so is an update on a 0-item state (issue #61).
+CompleteNeedsTotal == status = Complete => total >= 1
 
 \* COMPLETE is introduced only together with a measured zero.
 CompleteOnlyFromZeroCount ==
