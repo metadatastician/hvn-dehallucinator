@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: MPL-2.0
+# SPDX-FileCopyrightText: 2026 Jonathan D.A. Jewell
+# Fixture for tests/claim_test.sh, which copies it to a scratch crate as
+# Cargo.toml (named so here, so no repo-wide Rust gate builds it): a target
+# whose own test command is run by the claim verifier. No dependencies, so
+# it builds offline.
+[package]
+name = "suite_passes"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[lib]
+doctest = false
