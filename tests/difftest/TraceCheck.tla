@@ -43,6 +43,11 @@ Act == \/ Rec[1] = "init"     /\ InitN /\ total' = Rec[7]
        \/ Rec[1] = "refusedupd0"      /\ total = 0
                                      /\ ~ENABLED (UpdateMeasured \/ UpdateFailed)
                                      /\ UNCHANGED vars
+       \* A baseline naming a verifier that does not resolve on the allowlist is
+       \* refused (ADR 0004). Engine.tla abstracts the verifier to "reports
+       \* remaining or fails", so it has no binding action to disable: the refusal
+       \* is a plain stutter here, and EngineCore.agda carries it (init-unbound).
+       \/ Rec[1] = "refusedbind"      /\ UNCHANGED vars
 
 TInit == Init /\ tid \in 1 .. Len(Tr) /\ ptr = 0
 

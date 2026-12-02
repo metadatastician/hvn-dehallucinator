@@ -16,7 +16,7 @@ exitc()  { case "$1" in 0) echo ok;; 1) echo refused;; 3) echo tripped;;
            4) echo unmeasured;; *) echo "NO-SUCH-EXIT-$1";; esac; }
 cmd()    { case "$1" in
   i[0-9]*) echo "init ${1#i}";; f[0-9]*) echo "init-from (counted ${1#f})";;
-  ff) echo "init-from failed";; at) echo attempt;; u[0-9]*) echo "update (counted ${1#u})";;
+  ff) echo "init-from failed";; ix|fx) echo init-unbound;; at) echo attempt;; u[0-9]*) echo "update (counted ${1#u})";;
   uf|un) echo "update failed";; v[0-9]*) echo "verify (counted ${1#v})";;
   vf) echo "verify failed";; st) echo show;;
   *) echo "NO-SUCH-TOKEN-$1";; esac; }
@@ -27,7 +27,7 @@ cmd()    { case "$1" in
   echo 'open import ResidualEvidence.Prelude using (_≡_; refl; _,_; fst; Nat)'
   echo 'open import Agda.Builtin.List using (List; []; _∷_)'
   echo 'open import Fibre using (TaskState; task; running; complete; emergency-stop)'
-  echo 'open import EngineCore using (Command; init; init-from; attempt; update; verify; show; Reading; counted; failed; Exit; ok; refused; tripped; unmeasured; step)'
+  echo 'open import EngineCore using (Command; init; init-from; init-unbound; attempt; update; verify; show; Reading; counted; failed; Exit; ok; refused; tripped; unmeasured; step)'
   echo 'open import Agda.Builtin.Sigma using (Σ)'
   echo 'run : List Command → TaskState → List (Σ TaskState (λ _ → Exit))'
   echo 'run []       s = []'
