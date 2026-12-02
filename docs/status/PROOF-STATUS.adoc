@@ -379,7 +379,8 @@ Agda version 2.6.3
   PASS: refused NonZeroComplete at NonZeroComplete.agda:13,11-15, its marked line
   PASS: refused SoundForEpi at SoundForEpi.agda:25,64-68, its marked line
   PASS: refused TypedZeroComplete at TypedZeroComplete.agda:14,11-15, its marked line
-RESULT: PASS -- kernel modules check; all 5 expected rejection(s) refused
+  PASS: refused ZeroTotalComplete at ZeroTotalComplete.agda:15,11-15, its marked line
+RESULT: PASS -- kernel modules check; all 6 expected rejection(s) refused
 ----
 
 Each refusal lands on the line the fixture marks `-- refused here`, its
@@ -434,22 +435,29 @@ was a `mutual` pair, compiled by well-founded recursion, and two explorer
 theorems reported `propext` and `Quot.sound`. It is now one structurally
 recursive function, as in the Rocq leg.
 
-HD-F-E: `bash tests/difftest.sh`, 20m35s (re-run 2026-11-16 at the new residual-evidence-types pin: the same 3,186 traces and PASS=10, in 22m07s):
+HD-F-E: `bash tests/difftest.sh`, re-run 2026-12-02 (issue #61) with Agda 2.6.3, GHC 9.4.7 and TLC v1.7.4:
 
 [source,text]
 ----
-engine_traces: 3186 traces from engine/Engine.hs
+engine_traces: 3191 traces from engine/Engine.hs
   PASS  EngineCore.step reproduces every trace (state and exit code)
   PASS  Engine.tla replays every trace to its end
   PASS  Agda refuses a corrupted observation
   PASS  TLC refuses a corrupted observation, and exactly that trace (7)
   PASS  Agda refuses mutant 'breaker slack 6'
-  PASS  TLC refuses mutant 'breaker slack 6' (12 traces not replayable)
+  PASS  TLC refuses mutant 'breaker slack 6' (15 traces not replayable)
   PASS  Agda refuses mutant 'keeps COMPLETE on failed verifier'
-  PASS  TLC refuses mutant 'keeps COMPLETE on failed verifier' (46 traces not replayable)
-  PASS  Agda refuses mutant 'init 0 sets total 1'
-  PASS  TLC refuses mutant 'init 0 sets total 1' (590 traces not replayable)
-PASS=10 FAIL=0
+  PASS  TLC refuses mutant 'keeps COMPLETE on failed verifier' (47 traces not replayable)
+  PASS  Agda refuses mutant 'init 0 accepted'
+  PASS  TLC refuses mutant 'init 0 accepted' (591 traces not replayable)
+  PASS  Agda refuses mutant 'init-from 0 accepted'
+  PASS  TLC refuses mutant 'init-from 0 accepted' (586 traces not replayable)
+  PASS  Agda refuses mutant 'update on 0-total accepted'
+  PASS  TLC refuses mutant 'update on 0-total accepted' (4 traces not replayable)
+  PASS  TLC refuses model mutant 'init admits 0' (697 traces not replayable)
+  PASS  TLC refuses model mutant 'init-from admits 0' (700 traces not replayable)
+  PASS  TLC refuses model mutant 'update on 0 items' (4 traces not replayable)
+PASS=17 FAIL=0
 ----
 
 HD-H-RL, the mechanical cross-check, 2026-11-16, at residual-evidence-types `6f94640`; Agda 2.6.3, coqc 8.18.0, Lean 4.15.0; 11m30s. It runs in the `recheck-legs` job of `.github/workflows/proof-kernel.yml`:
