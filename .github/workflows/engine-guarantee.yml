@@ -9,6 +9,10 @@
 #     the 2026-08-23/24 Incident replayed at its literal numbers;
 #   * tests/hardening_test.sh: root finding, total parsing, atomic writes,
 #     argument handling, verifier failures, read-only commands, pruning.
+#   * tests/claim_test.sh: a false claim is caught and a true one passes,
+#     through the real engine and REAL verifiers (engine/verify_register.sh,
+#     and tests/claims/cargo_claim_verifier.sh running `cargo test`), never
+#     the difftest stub. Cargo is the runner image's preinstalled toolchain.
 # GHC comes from the Ubuntu 24.04 archive (9.4.7), the version the receipts in
 # docs/status/PROOF-STATUS.adoc were taken with; the engine needs only boot
 # packages.
@@ -41,3 +45,7 @@ jobs:
         run: bash tests/witness_test.sh
       - name: Hardening suite
         run: bash tests/hardening_test.sh
+      - name: Claim suite (false claim caught, true claim passes; real verifiers)
+        run: |
+          cargo --version
+          bash tests/claim_test.sh
