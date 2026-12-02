@@ -49,7 +49,7 @@ DIRTY="$(cd "$WORK/dirty" && pwd -P)"
 GONE="$(cd "$WORK" && pwd -P)/gone"   # bound, then removed: no count can be taken
 
 # state <total> <completed> <attempts> <status> <target>
-state() { printf '%s\n%s\n%s\n%s\n%s\n' "$@" > "$STATE"; }
+state() { printf '%s\n%s\n%s\n%s\n%s\nrescript\n' "$@" > "$STATE"; }
 incident() { state 16 16 0 COMPLETE "${1:-$ESTATE}"; }
 
 pass=0; fail=0
@@ -67,20 +67,20 @@ echo "== regress: the Incident replayed =="
 incident
 out="$($ENGINE update 2>&1)"; rc=$?
 chk "update succeeds (exit 0)"                 "$rc" "0"
-chk "state becomes 16/0/1/RUNNING (Fibre.incident-regresses)" "$(tr '\n' '/' < "$STATE")" "16/0/1/RUNNING/$ESTATE/"
+chk "state becomes 16/0/1/RUNNING (Fibre.incident-regresses)" "$(tr '\n' '/' < "$STATE")" "16/0/1/RUNNING/$ESTATE/rescript/"
 chk "witness block printed"                    "$(has "$out" "WITNESS regress: the recorded state does not identify COMPLETE")" "1"
 chk "claim named"                              "$(has "$out" "  claim:    COMPLETE (remaining 0)")" "1"
 chk "recorded reading: remaining 0"            "$(has "$out" "  recorded: remaining 0  (state 16/16, attempts 0, status COMPLETE)")" "1"
 chk "measured reading: remaining 15272"        "$(has "$out" "  measured: remaining 15272  (engine/verify_register.sh $ESTATE)")" "1"
 chk "re-check command given"                   "$(has "$out" "Re-check: Engine verify")" "1"
 chk "cites Fibre.asserted-not-identified"      "$(has "$out" "Proof: Fibre.asserted-not-identified, Fibre.regress-refutes")" "1"
-chk "state file stays five lines"              "$(wc -l < "$STATE" | tr -d ' ')" "5"
+chk "state file stays six lines"              "$(wc -l < "$STATE" | tr -d ' ')" "6"
 
 echo "== the original attack, update 0, is a usage error =="
 incident
 $ENGINE update 0 >/dev/null 2>&1; rc=$?
 chk "refused before anything runs (exit 2)"    "$rc" "2"
-chk "  ... and the state is untouched"         "$(tr '\n' '/' < "$STATE")" "16/16/0/COMPLETE/$ESTATE/"
+chk "  ... and the state is untouched"         "$(tr '\n' '/' < "$STATE")" "16/16/0/COMPLETE/$ESTATE/rescript/"
 
 echo "== refuse: the bound target cannot be measured =="
 incident "$GONE"
@@ -91,7 +91,7 @@ chk "measured: none, with the reason"          "$(has "$out" "  measured: none (
 chk "says the recorded COMPLETE is demoted"    "$(has "$out" "The recorded COMPLETE is demoted to RUNNING: no measurement confirms it.")" "1"
 chk "status line reports the demotion"         "$(has "$out" "status demoted from COMPLETE to RUNNING.")" "1"
 chk "cites Fibre.complete-needs-case"          "$(has "$out" "Proof: Fibre.complete-needs-case")" "1"
-chk "attempt charged, COMPLETE demoted (Fibre.incident-refused)" "$(tr '\n' '/' < "$STATE")" "16/16/1/RUNNING/$GONE/"
+chk "attempt charged, COMPLETE demoted (Fibre.incident-refused)" "$(tr '\n' '/' < "$STATE")" "16/16/1/RUNNING/$GONE/rescript/"
 
 echo "== controls: no blind spot, no witness =="
 incident "$CLEAN"
@@ -107,7 +107,7 @@ chk "RUNNING to a measured COMPLETE"           "$(has "$out" "WITNESS")" "0"
 state 30 0 0 RUNNING "$GONE"
 out="$($ENGINE update 2>&1)"
 chk "refuse on a RUNNING record omits the COMPLETE note" "$(has "$out" "The recorded COMPLETE")" "0"
-chk "  ... and leaves RUNNING as it was"       "$(tr '\n' '/' < "$STATE")" "30/0/1/RUNNING/$GONE/"
+chk "  ... and leaves RUNNING as it was"       "$(tr '\n' '/' < "$STATE")" "30/0/1/RUNNING/$GONE/rescript/"
 
 printf '\n%s\n' "PASS=$pass FAIL=$fail"
 [ "$fail" -eq 0 ] || exit 1

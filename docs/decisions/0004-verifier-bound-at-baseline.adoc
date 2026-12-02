@@ -1,0 +1,100 @@
+// SPDX-License-Identifier: CC-BY-SA-4.0
+// Copyright (c) 2026 Jonathan D.A. Jewell <j.d.a.jewell@open.ac.uk>
+= Architecture Decision Record: 0004 — the verifier is bound at the baseline, from a fixed allowlist
+
+Date: 2026-12-02
+
+== Status
+
+Proposed. Owner ruling 2026-12-02 (option A of the scope question in PR #60):
+a pluggable verifier bound at the baseline, keeping option B's boundary (no
+verifier that executes target code) until a sandbox exists.
+
+== Context
+
+The engine derives COMPLETE only from an independent measurement. Until now that
+measurement was always `engine/verify_register.sh`, which counts surviving
+ReScript files. Claims of other shapes, such as "62 Rust cases passed"
+(idris2x #20), could not be judged. The claim test (PR #64) showed a claim
+verifier that runs `cargo test`. Its only way to learn the claimed N was to read
+the engine's state file, which couples the verifier to the state format.
+
+The guarantee rests on two things the agent cannot choose: the target, which has
+been bound at the baseline since 2026-11-09, and the measurement. A verifier
+that the caller of `update` could name would reopen the hole that binding the
+target closed. So the verifier is chosen once, at the baseline, by whoever sets
+the baseline, and never again.
+
+== Decision
+
+1. *Binding.* `init <n> <target> [--verifier <name>]` and
+   `init-from <target> [--verifier <name>]` record the verifier's NAME as a
+   sixth line of the state file. `update` and `verify` take no argument and
+   use only the bound name. Without `--verifier` the name is `rescript`.
+2. *The allowlist is fixed and lives in the root, never in the target.*
+   `rescript` is built into the engine and maps to `engine/verify_register.sh`.
+   Further names come from `engine/verifiers.allow`, one `<name> <path>` per
+   line. The name matches `[a-z][a-z0-9-]*` (at most 32 characters). The path
+   is relative to the root, lies under `engine/`, and has no `..` component and
+   no control character. A name may not appear twice, and `rescript` may not
+   be redefined. The file is read on every command, so removing a line revokes
+   that verifier for an existing state.
+3. *Protocol.* The engine runs `bash <path> <target> <N>`, where N is the
+   bound baseline (totalItems). For `init-from` there is no baseline yet, so
+   the call is `bash <path> <target>`, and a verifier that needs N cannot set
+   a baseline by measuring. The verifier prints one natural number, the
+   remaining count, and exits 0. Anything else is no count.
+4. *Refusals, each with a must-fail test:*
+   * at `init` and `init-from`, the state is untouched and the exit code is 1
+     when: the name is malformed; the name is not on the allowlist; the
+     allowlist entry is malformed, duplicated, redefines `rescript`, or names
+     a path that escapes `engine/`; or the verifier file is missing;
+   * at `update` and `verify`, the bound name no longer resolves (revoked,
+     file missing): no count, exit 4, the attempt is charged, and a recorded
+     COMPLETE is demoted, as for any failed measurement;
+   * *N mismatch*: OPEN, for the owner. Refusing a count above the baseline
+     (remaining > N) was built and measured: it turns the Incident replay
+     (baseline 16, 15,272 survivors) from a regress with the blind-spot
+     witness into an unmeasured update, which rewrites HD-W and the
+     `incident` lemmas. It is not in this change. The candidates are a
+     declared arity (an allowlist entry says its verifier needs N, and
+     `init-from` with such a verifier is refused; recommended), an echo
+     protocol (the verifier prints its N back and a mismatch is no count), or
+     the remaining > N refusal;
+   * `parseState` refuses a 5-line state file (it predates the bound verifier)
+     and a sixth line that is not a well-formed name, as it refused 4-line
+     files when the target was bound.
+5. *No target-executing verifier on the allowlist until a sandbox exists.*
+   A verifier that runs code from the target (a build, a test suite) stays
+   under `tests/`. The cargo claim verifier of PR #64 is one. The shipped
+   allowlist (`engine/verifiers.allow`) holds no entries. This is a policy on
+   what is listed; the engine cannot tell what a script does.
+
+*Sandbox requirement* (before any target-executing verifier is listed): it runs
+without network; it has read-only access to a copy of the target, never the
+target itself; it gets a scratch directory that is discarded; CPU, memory and
+time are bounded; it has no access to the engine root, the state file or the
+caller's credentials; and its result is only the number it prints and its exit
+code. The sandbox's choice of tool is an estate-wide question: bubblewrap,
+a container, or a Guix shell with `--container`.
+
+== Consequences
+
+=== Positive
+
+* One invariant covers every claim shape: COMPLETE comes only from a bound,
+  independent measurement that reads zero. ReScript migration is one verifier.
+* The verifier learns N from the engine, so it never reads the state file.
+* The models absorb the change. A reading is still a reading: an unresolvable
+  verifier is a failed reading. The binding refusal is one more refused `init`.
+
+=== Negative
+
+* The state format gains a line. Existing 5-line states are refused and must
+  be re-baselined, as the 4-line ones were.
+* The allowlist is only a list. A listed script is trusted, so review of
+  `engine/verifiers.allow` is the control point (CODEOWNERS).
+
+=== Neutral
+
+* Target-executing verifiers wait on the sandbox, an estate-wide item.

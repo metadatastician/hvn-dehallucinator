@@ -38,6 +38,7 @@ data State = State
     , attempts   :: Int
     , status     :: String
     , target     :: FilePath   -- canonical; the only directory ever measured
+    , verifier   :: String     -- allowlisted name; the only measurement ever taken
     } deriving (Show)
 
 statusRunning, statusComplete, statusStop :: String
@@ -98,33 +99,109 @@ findRoot = do
                                           \working directory upward. Set HARVARD_ROOT.")
                         else climb up
 
-stateFileOf, verifierOf :: FilePath -> FilePath
+stateFileOf, allowFileOf :: FilePath -> FilePath
 stateFileOf root = root </> "state" </> "state.txt"
-verifierOf  root = root </> "engine" </> "verify_register.sh"
+allowFileOf root = root </> "engine" </> "verifiers.allow"
+
+-- ---------------------------------------------------------- allowlist ------
+-- The verifier is bound at the baseline by NAME, from a fixed allowlist in the
+-- root, never in the target (docs/decisions/0004-verifier-bound-at-baseline.adoc).
+-- `rescript` is built in and maps to engine/verify_register.sh; further names
+-- come from engine/verifiers.allow, one `<name> <path>` per line (`#` comments).
+-- The file is read on every command, so removing a line revokes a verifier.
+
+defaultVerifier :: String
+defaultVerifier = "rescript"
+
+builtinVerifierPath :: FilePath
+builtinVerifierPath = "engine/verify_register.sh"
+
+-- A name: [a-z][a-z0-9-]*, at most 32 characters.
+validName :: String -> Bool
+validName n = case n of
+    (c : cs) -> c `elem` ['a' .. 'z'] && length n <= 32
+                && all (`elem` (['a' .. 'z'] ++ ['0' .. '9'] ++ "-")) cs
+    [] -> False
+
+-- A listed path: relative to the root, under engine/, no `..`, no control
+-- character, so the allowlist cannot point outside the engine's own files.
+validVerifierPath :: FilePath -> Bool
+validVerifierPath p =
+    take 7 p == "engine/" && not (any isControl p) && notElem ".." (splitSlash p)
+    && length p > 7
+  where
+    splitSlash s = case break (== '/') s of
+        (a, [])       -> [a]
+        (a, _ : rest) -> a : splitSlash rest
+
+readAllowlist :: FilePath -> IO (Either String [(String, FilePath)])
+readAllowlist root = do
+    let f = allowFileOf root
+    ok <- doesFileExist f
+    extra <- if not ok then return (Right []) else do
+        raw <- readFile f
+        length raw `seq` return (mapM entry (filter keep (zip [1 :: Int ..] (lines raw))))
+    return $ extra >>= \es -> check (("rescript", builtinVerifierPath) : es)
+  where
+    keep (_, l) = let t = trim l in not (null t) && take 1 t /= "#"
+    entry (i, l) = case words l of
+        [n, p] | not (validName n) ->
+                   Left ("verifiers.allow line " ++ show i ++ ": malformed name " ++ show n)
+               | not (validVerifierPath p) ->
+                   Left ("verifiers.allow line " ++ show i ++ ": path " ++ show p
+                         ++ " is not under engine/ (or has `..`)")
+               | otherwise -> Right (n, p)
+        _ -> Left ("verifiers.allow line " ++ show i ++ ": expected `<name> <path>`")
+    check es
+        | length names /= length (nubOrd names) =
+            Left "verifiers.allow: a name is listed twice, or `rescript` is redefined"
+        | otherwise = Right es
+      where names = map fst es
+    nubOrd = foldr (\x acc -> if x `elem` acc then acc else x : acc) []
+
+-- Resolve a bound name to the script the engine will run.
+resolveVerifier :: FilePath -> String -> IO (Either String FilePath)
+resolveVerifier root name
+    | not (validName name) = return (Left ("verifier name is malformed: " ++ show name))
+    | otherwise = readAllowlist root >>= \al -> case al of
+        Left e -> return (Left e)
+        Right es -> case lookup name es of
+            Nothing -> return (Left ("verifier " ++ show name ++ " is not on the allowlist ("
+                                     ++ allowFileOf root ++ ")"))
+            Just p -> do
+                let full = root </> p
+                ok <- doesFileExist full
+                return $ if ok then Right full
+                    else Left ("verifier " ++ show name ++ " is listed but missing: " ++ full)
 
 -- ------------------------------------------------------------ parsing ------
 -- Total. The original used bare `read` and `error "Corrupted State File"`,
 -- so any malformed field crashed the one component meant to be durable.
 
--- A state file is five lines: totalItems, completed, attempts, status, target.
--- Every field is checked, and so are the relations the engine itself keeps
--- (completed <= totalItems <= maxTotal, attempts <= totalItems + attemptSlack + 1,
--- COMPLETE only over a baseline of at least 1 item),
--- so a hand-edited or truncated file is refused rather than acted on.
+-- A state file is six lines: totalItems, completed, attempts, status, target,
+-- verifier. Every field is checked, and so are the relations the engine itself
+-- keeps (completed <= totalItems <= maxTotal, attempts <= totalItems +
+-- attemptSlack + 1, COMPLETE only over a baseline of at least 1 item), so a
+-- hand-edited or truncated file is refused rather than acted on. Whether the
+-- verifier name is still on the allowlist is checked when it is used.
 parseState :: String -> Either String State
 parseState raw = case lines raw of
-    [t, c, a, s, p] -> do
+    [t, c, a, s, p, v] -> do
         st <- State <$> nat "totalItems" t
                     <*> nat "completed"  c
                     <*> nat "attempts"   a
                     <*> stat s
                     <*> path p
+                    <*> vname v
         check st
-    ls -> Left ("state file malformed: expected 5 lines (total, completed, attempts, \
-                \status, target), found " ++ show (length ls)
-                ++ ". A 4-line file predates the bound target: set the baseline again \
-                   \with `init-from <targetdir>`.")
+    ls -> Left ("state file malformed: expected 6 lines (total, completed, attempts, \
+                \status, target, verifier), found " ++ show (length ls)
+                ++ ". A 5-line file predates the bound verifier, a 4-line one the bound \
+                   \target: set the baseline again with `init-from <targetdir>`.")
   where
+    vname v
+        | validName v = Right v
+        | otherwise = Left ("verifier: not a well-formed verifier name: " ++ show v)
     nat lbl v = maybe (Left (lbl ++ ": not a natural number: " ++ show v)) Right
                       (natural (trim v))
     stat v
@@ -168,7 +245,7 @@ writeState root s = do
     let f     = stateFileOf root
         tmp   = f ++ ".tmp"
     writeFile tmp (unlines [ show (totalItems s), show (completed s)
-                           , show (attempts s), status s, target s ])
+                           , show (attempts s), status s, target s, verifier s ])
     renameFile tmp f
 
 -- The directory a baseline binds: it must exist, and is stored canonical, so
@@ -191,14 +268,19 @@ badTarget = any isControl
 -- ----------------------------------------------------------- verifier ------
 -- The sole source of truth about progress.
 
-runVerifier :: FilePath -> FilePath -> IO (Either String Int)
-runVerifier root target = do
+-- runVerifier root name target baseline: run the bound verifier on the bound
+-- target. With a baseline N the call is `bash <path> <target> <N>`; without
+-- one (`init-from`, setting it) the call has no N (ADR 0004). What an N
+-- mismatch refuses is an open owner question (ADR 0004, decision 4).
+runVerifier :: FilePath -> String -> FilePath -> Maybe Int -> IO (Either String Int)
+runVerifier root name target baseline = do
     okT <- doesDirectoryExist target
-    okV <- doesFileExist (verifierOf root)
+    rv  <- resolveVerifier root name
     if not okT then return (Left ("target directory does not exist: " ++ target))
-    else if not okV then return (Left ("verifier missing: " ++ verifierOf root))
-    else do
-        r <- try (readProcessWithExitCode "bash" [verifierOf root, target] "")
+    else case rv of
+      Left e -> return (Left e)
+      Right path -> do
+        r <- try (readProcessWithExitCode "bash" (path : target : maybe [] (pure . show) baseline) "")
         return $ case r of
             Left e -> Left ("verifier failed to run: " ++ show (e :: SomeException))
             Right (ExitSuccess, out, _) ->
@@ -298,16 +380,23 @@ announceRebind root new = do
 -- | Set the baseline explicitly and bind the target that every later update
 -- and verify will measure. Refused (exit 1, state untouched) if the target is
 -- not an existing directory.
-initExplicit :: FilePath -> Int -> FilePath -> IO ()
-initExplicit root total dir
+initExplicit :: FilePath -> Int -> FilePath -> String -> IO ()
+initExplicit root total dir vname
     | total == 0 = die zeroBaseline
-    | otherwise = bindTarget dir >>= \b -> case b of
+    | otherwise = bindVerifier root vname >> bindTarget dir >>= \b -> case b of
     Left e  -> die ("cannot bind a target: " ++ e)
     Right t -> do
         announceRebind root t
-        writeState root (State total 0 0 statusRunning t)
+        writeState root (State total 0 0 statusRunning t vname)
         putStrLn $ "Initialised Harvard Engine state with " ++ show total
-                 ++ " items; target bound: " ++ t
+                 ++ " items; target bound: " ++ t ++ "; verifier bound: " ++ vname
+
+-- The verifier a baseline binds must resolve now: a malformed or unlisted
+-- name, a bad allowlist, or a missing script is refused (exit 1, state
+-- untouched; ADR 0004).
+bindVerifier :: FilePath -> String -> IO ()
+bindVerifier root vname = resolveVerifier root vname >>=
+    either (\e -> die ("cannot bind a verifier: " ++ e ++ " (state untouched)")) (const (return ()))
 
 -- A baseline of 0 items is not a baseline: with nothing to do, "0 remaining" is
 -- true of any target (a wrong path, an empty checkout), so COMPLETE would be
@@ -318,10 +407,10 @@ zeroBaseline = "a baseline of 0 items makes COMPLETE vacuous; nothing to measure
 
 -- | Set the baseline by measuring the target, and bind it. A failed
 -- measurement leaves the state untouched (exit 1).
-initMeasured :: FilePath -> FilePath -> IO ()
-initMeasured root dir = bindTarget dir >>= \b -> case b of
+initMeasured :: FilePath -> FilePath -> String -> IO ()
+initMeasured root dir vname = bindVerifier root vname >> bindTarget dir >>= \b -> case b of
     Left e  -> die ("cannot bind a target: " ++ e)
-    Right t -> runVerifier root t >>= \r -> case r of
+    Right t -> runVerifier root vname t Nothing >>= \r -> case r of
         Left e  -> die ("cannot set a baseline without a measurement: " ++ e)
         Right n
             | n == 0 -> die ("measured 0 items: " ++ zeroBaseline)
@@ -329,9 +418,9 @@ initMeasured root dir = bindTarget dir >>= \b -> case b of
                                    ++ show maxTotal)
             | otherwise -> do
                 announceRebind root t
-                writeState root (State n 0 0 statusRunning t)
-                putStrLn $ "Initialised baseline by MEASURING " ++ t ++ ": "
-                         ++ show n ++ " items; target bound."
+                writeState root (State n 0 0 statusRunning t vname)
+                putStrLn $ "Initialised baseline by MEASURING " ++ t ++ " with " ++ vname ++ ": "
+                         ++ show n ++ " items; target and verifier bound."
 
 bumpAttempt :: FilePath -> IO ()
 bumpAttempt root = withState root $ \st0 -> do
@@ -359,7 +448,7 @@ updateFromVerifier root = withState root $ \st0 -> do
     refuseIfStopped st0
     when (totalItems st0 == 0) $ die ("totalItems is 0: " ++ zeroBaseline)
     st1 <- bumpOrTrip root st0          -- every update costs an attempt
-    r <- runVerifier root (target st0)
+    r <- runVerifier root (verifier st0) (target st0) (Just (totalItems st0))
     case r of
         Left e -> do
             -- The attempt is still counted. A recorded COMPLETE that no
@@ -389,7 +478,7 @@ updateFromVerifier root = withState root $ \st0 -> do
 -- | Print the bound target's current count; the state is never written. When
 -- no count can be obtained it exits 4, as `update` does.
 verifyOnly :: FilePath -> IO ()
-verifyOnly root = withState root $ \st -> runVerifier root (target st) >>= \r -> case r of
+verifyOnly root = withState root $ \st -> runVerifier root (verifier st) (target st) (Just (totalItems st)) >>= \r -> case r of
     Left e  -> hPutStrLn stderr ("VERIFICATION FAILED: " ++ e) >> exitWith (ExitFailure 4)
     Right n -> print n
 
@@ -397,13 +486,16 @@ showStatus :: FilePath -> IO ()
 showStatus root = withState root $ \st -> putStrLn $
     status st ++ "  " ++ show (completed st) ++ "/" ++ show (totalItems st)
     ++ " (attempts " ++ show (attempts st) ++ ")  target " ++ target st
+    ++ "  verifier " ++ verifier st
 
 usage :: IO a
 usage = do
     mapM_ (hPutStrLn stderr)
         [ "Usage: Engine <command>"
-        , "  init <total> <targetdir>  set the baseline explicitly; bind the target"
-        , "  init-from <targetdir>     set the baseline by MEASURING the target; bind it"
+        , "  init <total> <targetdir> [--verifier <name>]"
+        , "                            set the baseline explicitly; bind target and verifier"
+        , "  init-from <targetdir> [--verifier <name>]"
+        , "                            set the baseline by MEASURING the target; bind both"
         , "  attempt                   record an attempt (arms the circuit breaker)"
         , "  update                    re-measure the bound target and record progress"
         , "  verify                    print the bound target's count; no state change"
@@ -412,7 +504,8 @@ usage = do
         , "`update <remaining>` from the original engine has been REMOVED, and so"
         , "has `update <targetdir>`: the target is bound when the baseline is set."
         , "Progress cannot be asserted by a caller; it is only ever derived from"
-        , "engine/verify_register.sh run on the bound target."
+        , "the bound verifier (default `rescript`: engine/verify_register.sh; others"
+        , "from engine/verifiers.allow) run on the bound target."
         ]
     exitWith (ExitFailure 2)
 
@@ -422,13 +515,17 @@ main = do
     findRoot >>= either die (`dispatch` args)
   where
     dispatch root args = case args of
-        ["init", n, dir]      -> case natural n of
-            Just t | t <= maxTotal -> initExplicit root t dir
-            _ -> die ("init expects a natural number up to " ++ show maxTotal
-                      ++ ", got " ++ show n)
-        ["init-from", dir]    -> initMeasured root dir
+        ["init", n, dir]      -> initN n dir defaultVerifier
+        ["init", n, dir, "--verifier", v] -> initN n dir v
+        ["init-from", dir]    -> initMeasured root dir defaultVerifier
+        ["init-from", dir, "--verifier", v] -> initMeasured root dir v
         ["attempt"]           -> bumpAttempt root
         ["update"]            -> updateFromVerifier root
         ["verify"]            -> verifyOnly root
         ["status"]            -> showStatus root
         _                     -> usage
+      where
+        initN n dir v = case natural n of
+            Just t | t <= maxTotal -> initExplicit root t dir v
+            _ -> die ("init expects a natural number up to " ++ show maxTotal
+                      ++ ", got " ++ show n)

@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: MPL-2.0
+# SPDX-FileCopyrightText: 2026 Jonathan D.A. Jewell
+#
+# The verifier allowlist (docs/decisions/0004-verifier-bound-at-baseline.adoc).
+# One `<name> <path>` per line: name [a-z][a-z0-9-]* (at most 32 characters),
+# path relative to the repo root, under engine/, without `..`. `rescript`
+# (engine/verify_register.sh) is built in and may not be redefined.
+#
+# Until a sandbox exists, no verifier that executes code from the target (a
+# build, a test suite) may be listed here; those stay under tests/ (ADR 0004,
+# decision 5). Review of this file is the control point: a listed script is
+# trusted to measure.

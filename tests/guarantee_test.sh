@@ -57,7 +57,7 @@ chk "counts zero on a clean tree"     "$($ENGINE verify 2>&1)" "0"
 
 echo "== baseline binds the target =="
 $ENGINE init 30 "$WORK/dirty" >/dev/null 2>&1
-chk "init sets RUNNING and binds the target" "$(snapshot)" "30/0/0/RUNNING/$DIRTY/"
+chk "init sets RUNNING and binds the target" "$(snapshot)" "30/0/0/RUNNING/$DIRTY/rescript/"
 $ENGINE init-from "$WORK/dirty" >/dev/null 2>&1
 chk "init-from MEASURES total"     "$(field 1)" "3"
 chk "init-from binds the target"   "$(field 5)" "$DIRTY"
@@ -109,14 +109,14 @@ chk "stopped state is terminal (exit 1)" "$?" "1"
 chk "stays stopped"                      "$(field 4)" "EMERGENCY_STOP"
 
 echo "== robustness =="
-printf 'not-a-number\n0\n0\nRUNNING\n%s\n' "$DIRTY" > "$WORK/root/state/state.txt"
+printf 'not-a-number\n0\n0\nRUNNING\n%s\nrescript\n' "$DIRTY" > "$WORK/root/state/state.txt"
 out="$($ENGINE status 2>&1)"; rc=$?
 chk "malformed state exits 1, no crash" "$rc" "1"
 chk "names the offending field"         "$(printf '%s' "$out" | grep -c totalItems)" "1"
-printf '3\n0\n0\nPAUSED\n%s\n' "$DIRTY" > "$WORK/root/state/state.txt"
+printf '3\n0\n0\nPAUSED\n%s\nrescript\n' "$DIRTY" > "$WORK/root/state/state.txt"
 $ENGINE status >/dev/null 2>&1
 chk "an unknown status is refused (exit 1)"  "$?" "1"
-printf '3\n5\n0\nRUNNING\n%s\n' "$DIRTY" > "$WORK/root/state/state.txt"
+printf '3\n5\n0\nRUNNING\n%s\nrescript\n' "$DIRTY" > "$WORK/root/state/state.txt"
 $ENGINE status >/dev/null 2>&1
 chk "completed > total is refused (exit 1)"  "$?" "1"
 printf '3\n0\n0\nRUNNING\n' > "$WORK/root/state/state.txt"
@@ -147,7 +147,7 @@ $ENGINE init-from "$WORK/clean" >/dev/null 2>&1
 chk "init-from measuring 0 is refused (exit 1)"     "$?" "1"
 chk "init-from 0 leaves the state untouched"        "$(snapshot)" "$before"
 # A hand-written 0-item state must not reach COMPLETE through update either.
-printf '0\n0\n0\nRUNNING\n%s\n' "$WORK/clean" > "$WORK/root/state/state.txt"
+printf '0\n0\n0\nRUNNING\n%s\nrescript\n' "$WORK/clean" > "$WORK/root/state/state.txt"
 before="$(snapshot)"
 $ENGINE update >/dev/null 2>&1
 chk "update on a 0-item state is refused (exit 1)"  "$?" "1"
@@ -155,12 +155,63 @@ chk "...and does not write COMPLETE or an attempt"  "$(snapshot)" "$before"
 # A hand-written COMPLETE over a 0-item baseline: `update` refuses a 0-item
 # state, so it could never be re-measured, and `status` would report COMPLETE
 # for ever while the target held work (found 2026-12-02, #61). It is refused.
-printf '0\n0\n0\nCOMPLETE\n%s\n' "$DIRTY" > "$WORK/root/state/state.txt"
+printf '0\n0\n0\nCOMPLETE\n%s\nrescript\n' "$DIRTY" > "$WORK/root/state/state.txt"
 out="$($ENGINE status 2>&1)"; rc=$?
 chk "status refuses COMPLETE over a 0-item baseline (exit 1)" "$rc" "1"
 chk "...and does not print COMPLETE as the status" "$(printf '%s' "$out" | grep -c '^COMPLETE')" "0"
 $ENGINE update >/dev/null 2>&1
 chk "update refuses it too (exit 1)" "$?" "1"
+
+echo "== the verifier is bound at the baseline (ADR 0004) =="
+A="$WORK/root/engine/verifiers.allow"
+# A listed verifier that proves it was given N: it prints N - 3, so it reads 0
+# (COMPLETE) only when the engine passes the baseline 3, and fails without it.
+printf '#!/usr/bin/env bash\n[ $# -eq 2 ] || { echo "no N" >&2; exit 2; }\necho $(( $2 - 3 ))\n' \
+    > "$WORK/root/engine/needs-n.sh"
+# One that records how it was called, for init-from (no N).
+printf '#!/usr/bin/env bash\necho "$#" > "%s/argc"\necho 2\n' "$WORK" > "$WORK/root/engine/argc.sh"
+printf '# test allowlist\nneeds-n engine/needs-n.sh\nargc engine/argc.sh\ngone engine/gone.sh\n' > "$A"
+$ENGINE init 7 "$WORK/dirty" >/dev/null 2>&1; before="$(snapshot)"
+for v in nosuch Bad ../x ''; do
+    $ENGINE init 3 "$WORK/dirty" --verifier "$v" >/dev/null 2>&1; rc=$?
+    chk "init --verifier '$v' (malformed or unlisted) is refused (exit 1)" "$rc" "1"
+done
+chk "...and leaves the state untouched"              "$(snapshot)" "$before"
+$ENGINE init 3 "$WORK/dirty" --verifier gone >/dev/null 2>&1
+chk "a listed verifier whose file is missing is refused (exit 1)" "$?" "1"
+$ENGINE init-from "$WORK/dirty" --verifier nosuch >/dev/null 2>&1
+chk "init-from with an unlisted verifier is refused (exit 1)" "$?" "1"
+chk "...and leaves the state untouched"              "$(snapshot)" "$before"
+for bad in 'x /etc/passwd' 'x engine/../state/x.sh' 'x tests/v.sh' 'rescript engine/needs-n.sh' 'needs-n engine/argc.sh' 'Bad engine/argc.sh' 'x'; do
+    printf '%s\n' "$bad" >> "$A"
+    $ENGINE init 3 "$WORK/dirty" --verifier needs-n >/dev/null 2>&1; rc=$?
+    chk "an allowlist line '$bad' refuses every binding (exit 1)" "$rc" "1"
+    sed -i '$d' "$A"
+done
+chk "...and leaves the state untouched"              "$(snapshot)" "$before"
+$ENGINE init 3 "$WORK/clean" --verifier needs-n >/dev/null 2>&1
+chk "a listed verifier binds (line 6 of the state)"  "$(field 6)" "needs-n"
+$ENGINE update >/dev/null 2>&1
+chk "update runs the bound verifier with N: COMPLETE" "$?/$(field 4)" "0/COMPLETE"
+$ENGINE update --verifier rescript >/dev/null 2>&1
+chk "the caller of update cannot name a verifier (exit 2)" "$?/$(field 6)" "2/needs-n"
+$ENGINE init-from "$WORK/dirty" --verifier argc >/dev/null 2>&1
+chk "init-from calls the verifier without N"         "$(cat "$WORK/argc" 2>/dev/null)" "1"
+$ENGINE init 3 "$WORK/clean" --verifier needs-n >/dev/null 2>&1; $ENGINE update >/dev/null 2>&1
+sed -i '/^needs-n /d' "$A"
+$ENGINE update >/dev/null 2>&1; rc=$?
+chk "a revoked verifier gives no count: exit 4, attempt charged, COMPLETE demoted" \
+    "$rc/$(field 3)/$(field 4)" "4/2/RUNNING"
+$ENGINE verify >/dev/null 2>&1
+chk "verify with a revoked verifier: exit 4"         "$?" "4"
+printf '3\n0\n0\nRUNNING\n%s\n' "$DIRTY" > "$WORK/root/state/state.txt"
+out="$($ENGINE status 2>&1)"; rc=$?
+chk "a 5-line state (before the bound verifier) is refused (exit 1)" "$rc" "1"
+chk "...and says to set the baseline again" "$(printf '%s' "$out" | grep -c 'predates the bound verifier')" "1"
+printf '3\n0\n0\nRUNNING\n%s\n../x\n' "$DIRTY" > "$WORK/root/state/state.txt"
+$ENGINE status >/dev/null 2>&1
+chk "a malformed verifier line is refused (exit 1)"  "$?" "1"
+rm -f "$A"
 
 printf '\n%s\n' "PASS=$pass FAIL=$fail"
 [ "$fail" -eq 0 ] || exit 1
