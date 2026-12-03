@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: MPL-2.0
+[package]
+name = "hvn-mint-tools"
+version = "0.1.0"
+edition = "2021"
+license = "MPL-2.0"
+publish = false
+autobins = false
+autotests = false
+autobenches = false
+autoexamples = false
+
+[lib]
+path = "scripts/prune_policy.rs"
+
+[[bin]]
+name = "prune-dependabot-ecosystems"
+path = "scripts/prune-dependabot-ecosystems.rs"
+
+[[bin]]
+name = "strip-instruction-blocks"
+path = "scripts/strip-instruction-blocks.rs"

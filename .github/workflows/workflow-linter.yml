@@ -117,43 +117,7 @@ jobs:
           echo "No critical duplicates found"
 
       - name: Check CodeQL Language Matrix
-        run: |
-          echo "=== Checking CodeQL Configuration ==="
-          if [ ! -f .github/workflows/codeql.yml ]; then
-            echo "No CodeQL workflow found (optional)"
-            exit 0
-          fi
-
-          # Detect repo languages
-          has_js=$(find . -name "*.js" -o -name "*.ts" -o -name "*.jsx" -o -name "*.tsx" -path "*/src/*" -o -path "*/lib/*" 2>/dev/null | head -1)
-          has_py=$(find . -name "*.py" -path "*/src/*" -o -path "*/lib/*" 2>/dev/null | head -1)
-          has_go=$(find . -name "*.go" -path "*/src/*" -o -path "*/cmd/*" -o -path "*/pkg/*" 2>/dev/null | head -1)
-          has_rs=$(find . -name "*.rs" -path "*/src/*" 2>/dev/null | head -1)
-          has_java=$(find . -name "*.java" -path "*/src/*" 2>/dev/null | head -1)
-          has_rb=$(find . -name "*.rb" -path "*/lib/*" -o -path "*/app/*" 2>/dev/null | head -1)
-
-          echo "Detected languages:"
-          [ -n "$has_py" ] && echo "  - python"
-          [ -n "$has_go" ] && echo "  - go"
-          [ -n "$has_rs" ] && echo "  - rust (note: CodeQL rust is limited)"
-          [ -n "$has_java" ] && echo "  - java-kotlin"
-          [ -n "$has_rb" ] && echo "  - ruby"
-
-          # Check for over-reach
-          if grep -q "language:.*'go'" .github/workflows/codeql.yml && [ -z "$has_go" ]; then
-            echo "WARNING: CodeQL configured for Go but no Go files found"
-          fi
-          if grep -q "language:.*'python'" .github/workflows/codeql.yml && [ -z "$has_py" ]; then
-            echo "WARNING: CodeQL configured for Python but no Python files found"
-          fi
-          if grep -q "language:.*'java'" .github/workflows/codeql.yml && [ -z "$has_java" ]; then
-            echo "WARNING: CodeQL configured for Java but no Java files found"
-          fi
-          if grep -q "language:.*'ruby'" .github/workflows/codeql.yml && [ -z "$has_rb" ]; then
-            echo "WARNING: CodeQL configured for Ruby but no Ruby files found"
-          fi
-
-          echo "CodeQL check complete"
+        run: bash scripts/check-codeql-languages.sh
 
       - name: Check Secrets Guards
         run: |

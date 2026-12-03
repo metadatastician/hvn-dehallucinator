@@ -3,7 +3,7 @@
 // Keep only explicitly selected Dependabot ecosystems after project minting.
 //
 // Ported from prune-dependabot-ecosystems.rb: Ruby is not an estate-authorised
-// language, and this runs on every mint. Single file, std only, no
+// language, and this runs on every mint. Standard library only, no
 // dependencies — compiled on demand by `just repo-init` (see the rust_tool
 // helper in build/just/repo-init.just).
 //
@@ -17,6 +17,8 @@
 //
 // Usage: prune-dependabot-ecosystems.rs <file> <keep...>
 
+mod prune_policy;
+use prune_policy::{decision, PruneDecision};
 use std::env;
 use std::fs;
 use std::path::Path;
@@ -24,12 +26,12 @@ use std::path::Path;
 /// True for a line that begins a new `updates:` entry, i.e. matches
 /// `^[ \t]*-[ \t]*package-ecosystem:`.
 fn is_entry_start(line: &str) -> bool {
-    let t = line.trim_start_matches(|c| c == ' ' || c == '\t');
+    let t = line.trim_start_matches([' ', '\t']);
     let t = match t.strip_prefix('-') {
         Some(t) => t,
         None => return false,
     };
-    t.trim_start_matches(|c| c == ' ' || c == '\t')
+    t.trim_start_matches([' ', '\t'])
         .starts_with("package-ecosystem:")
 }
 
@@ -39,8 +41,8 @@ fn ecosystem_name(entry: &str) -> String {
     match entry.find(needle) {
         Some(p) => {
             let rest = &entry[p + needle.len()..];
-            let rest = rest.trim_start_matches(|c| c == ' ' || c == '\t');
-            let rest = rest.trim_start_matches(|c| c == '\'' || c == '"');
+            let rest = rest.trim_start_matches([' ', '\t']);
+            let rest = rest.trim_start_matches(['\'', '"']);
             rest.chars()
                 .take_while(|c| c.is_ascii_alphabetic() || *c == '-')
                 .collect()
@@ -109,13 +111,16 @@ fn main() {
         }
     }
 
-    if kept.is_empty() {
-        println!("  dependabot: refusing to prune every entry; left unchanged");
-        return;
-    }
-    if dropped_names.is_empty() {
-        println!("  dependabot: nothing to prune");
-        return;
+    match decision(kept.len(), dropped_names.len()) {
+        PruneDecision::RefuseEmpty => {
+            println!("  dependabot: refusing to prune every entry; left unchanged");
+            return;
+        }
+        PruneDecision::Unchanged => {
+            println!("  dependabot: nothing to prune");
+            return;
+        }
+        PruneDecision::Rewrite => {}
     }
 
     let mut out = head;
@@ -130,4 +135,27 @@ fn main() {
         kept_names.join(", "),
         dropped_names.join(", ")
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finds_yaml_entries_with_horizontal_indentation_only() {
+        assert!(is_entry_start(" \t-  package-ecosystem: 'cargo'"));
+        assert!(!is_entry_start("  # - package-ecosystem: cargo"));
+        assert!(!is_entry_start("directory: '/'"));
+    }
+
+    #[test]
+    fn reads_quoted_and_unquoted_ecosystems() {
+        for (entry, expected) in [
+            ("- package-ecosystem: 'github-actions'", "github-actions"),
+            ("- package-ecosystem: \"cargo\"", "cargo"),
+            ("- package-ecosystem: npm", "npm"),
+        ] {
+            assert_eq!(ecosystem_name(entry), expected);
+        }
+    }
 }

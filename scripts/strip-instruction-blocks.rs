@@ -169,3 +169,20 @@ fn main() {
         println!("  instruction blocks: none found");
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn removes_only_marked_comments_and_preserves_unicode() {
+        let input = format!("α<!--keep-->\n<!-- {MARKER} --> \t\nβ");
+        assert_eq!(strip_blocks(&input), "α<!--keep-->\nβ");
+    }
+
+    #[test]
+    fn preserves_an_unterminated_comment() {
+        let input = format!("α<!-- {MARKER}");
+        assert_eq!(strip_blocks(&input), input);
+    }
+}
