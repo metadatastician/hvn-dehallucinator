@@ -24,6 +24,7 @@ pnpm = "latest"
 just = "latest"   # the estate's task runner (Justfile)
 
 # Native commit checks
+"aqua:mikefarah/yq" = "4.54.1"
 "aqua:j178/prek" = "0.6.0"
 "aqua:koalaman/shellcheck" = "0.11.0"
 "aqua:editorconfig-checker/editorconfig-checker" = "3.11.1"

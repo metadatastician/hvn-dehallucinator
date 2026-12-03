@@ -30,6 +30,18 @@ diff -u <(printf '%s\n' "$expected" | sort) <(printf '%s\n' "$configured" | sort
     echo 'CodeQL matrix differs from the supported languages present in the tracked tree' >&2
     exit 1
 }
+# Go, Kotlin and Swift require a build to extract their sources.
+require_build() {
+    local language=$1 mode
+    mode=$(LANGUAGE="$language" yq -r '.jobs.analyze.strategy.matrix.include[] | select(.language == strenv(LANGUAGE)) | ."build-mode"' .github/workflows/codeql.yml)
+    case "$mode" in
+        autobuild|manual) return 0 ;;
+        *) echo "CodeQL $language requires autobuild or manual for these sources" >&2; return 1 ;;
+    esac
+}
+if tracked '*.kt' '*.kts'; then require_build java-kotlin; fi
+if tracked '*.go'; then require_build go; fi
+if tracked '*.swift'; then require_build swift; fi
 if tracked '*.rs' && ! tracked 'Cargo.toml' '*/Cargo.toml' 'rust-project.json' '*/rust-project.json'; then
     echo 'Rust CodeQL needs a Cargo manifest or rust-project.json' >&2
     exit 1

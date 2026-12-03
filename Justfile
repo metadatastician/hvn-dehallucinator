@@ -85,26 +85,12 @@ import? "build/just/assess.just"
 # BUILD & COMPILE
 # ═══════════════════════════════════════════════════════════════════════════════
 
-# Build the project (debug mode)
+# Build the shipped Haskell engine. Cargo packages the maintenance tools.
 build *args:
-    @echo "Building harvard_dehallucinator (debug)..."
-    # TODO: Replace with your build command
-    # Examples:
-    #   cargo build {{args}}                    # Rust
-    #   mix compile {{args}}                    # Elixir
-    #   zig build {{args}}                      # Zig
-    #   deno task build {{args}}                # Deno/
-    @echo "Build complete"
+    @bash scripts/build-engine.sh debug {{args}}
 
-# Build in release mode with optimizations
 build-release *args:
-    @echo "Building harvard_dehallucinator (release)..."
-    # TODO: Replace with your release build command
-    # Examples:
-    #   cargo build --release {{args}}
-    #   MIX_ENV=prod mix compile {{args}}
-    #   zig build -Doptimize=ReleaseFast {{args}}
-    @echo "Release build complete"
+    @bash scripts/build-engine.sh release {{args}}
 
 # Build and watch for changes (requires entr or similar)
 build-watch:

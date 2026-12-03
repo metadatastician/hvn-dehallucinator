@@ -42,3 +42,18 @@ sed -i '/language: rust/d' "$workflow"
 reject 'missing Rust extraction' 'CodeQL matrix differs'
 printf '          - language: rust\n          - language: python\n' >> "$workflow"
 reject 'stale Python extraction' 'CodeQL matrix differs'
+sed -i '/language: python/d' "$workflow"
+for pair in 'java-kotlin:kt' 'go:go' 'swift:swift'; do
+    lang=${pair%:*}
+    file="scripts/example.${pair#*:}"
+    touch "$file"
+    git add "$file"
+    cp "$workflow" "$workflow.before"
+    printf '          - language: %s\n            build-mode: none\n' "$lang" >> "$workflow"
+    reject "$lang without a build" "requires autobuild or manual"
+    sed -i 's/build-mode: none/build-mode: autobuild/' "$workflow"
+    bash "$check" >/dev/null
+    echo "ok - $lang with a compiled build"
+    mv "$workflow.before" "$workflow"
+    git rm -q -f "$file"
+done
