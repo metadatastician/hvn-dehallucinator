@@ -11,9 +11,8 @@
 #
 # Require `lean-axioms / Lean axioms verdict`.
 #
-# Full-SHA pin, DE-ONBOARDED from actions.lock, no `secrets:` — see
-# rust-ci.yml in this directory for why. This gate calls no other reusable
-# workflow, so `contents: read` is all it holds.
+# actions.lock records the pinned reusable and its dependencies.
+# The gate requires only contents read access.
 name: Lean Axioms Gate
 
 on:

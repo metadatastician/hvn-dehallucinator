@@ -13,10 +13,8 @@
 # enforces sha_pinning_required and a moving ref would change the gate in
 # every repository at once.
 #
-# ⚠ DE-ONBOARDED from actions.lock, deliberately, like the estate-audit
-# caller: an onboarded cross-repo reusable startup-fails with zero jobs
-# under sha_pinning_required. cicd-suite/scripts/deonboard-workflow.sh
-# reverses a re-onboarding.
+# HVN checks every workflow against actions.lock, including reusable callers.
+# The suite record lists the dependencies of all six gates at this commit.
 #
 # No `secrets:` line: the reusable consumes none.
 name: Rust CI
