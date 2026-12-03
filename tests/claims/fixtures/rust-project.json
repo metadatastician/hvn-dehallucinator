@@ -1,0 +1,7 @@
+{
+  "crates": [
+    {"display_name": "suite_does_not_build", "root_module": "suite-does-not-build/src/lib.rs", "edition": "2021", "deps": [], "cfg": ["test"], "is_workspace_member": true},
+    {"display_name": "suite_fails_one", "root_module": "suite-fails-one/src/lib.rs", "edition": "2021", "deps": [], "cfg": ["test"], "is_workspace_member": true},
+    {"display_name": "suite_passes", "root_module": "suite-passes/src/lib.rs", "edition": "2021", "deps": [], "cfg": ["test"], "is_workspace_member": true}
+  ]
+}

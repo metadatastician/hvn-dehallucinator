@@ -313,7 +313,6 @@ repo-init archetype="":
     case "${ARCH_PRESET:-}" in *rust*|*cargo*) keep_eco="$keep_eco cargo" ;; esac
     case "${ARCH_PRESET:-}" in *node*|*js*|*ts*|*deno*|*bun*|*web*) keep_eco="$keep_eco npm" ;; esac
     case "${ARCH_PRESET:-}" in *elixir*|*mix*) keep_eco="$keep_eco mix" ;; esac
-    case "${ARCH_PRESET:-}" in *python*|*py*) keep_eco="$keep_eco pip" ;; esac
     bash scripts/rust-tool.sh prune-dependabot-ecosystems .github/dependabot.yml $keep_eco
 
     # --- Self-name pass (ADR-0003) -----------------------------------------

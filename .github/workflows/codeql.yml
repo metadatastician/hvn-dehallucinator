@@ -3,7 +3,7 @@
 #
 # CodeQL, in three parts, so the job's colour means what CodeQL found:
 #
-#   analyze  CodeQL's `actions` extractor over every workflow file
+#   analyze  CodeQL over workflows, JavaScript tooling and Rust sources
 #            (build-mode none). On a pull request the CodeQL action limits
 #            results to the lines the PR changes.
 #   verdict  scripts/codeql-gate.sh reads the SARIF and fails the job on any
@@ -16,7 +16,7 @@
 # SARIF from an advanced workflow ("CodeQL analyses from advanced
 # configurations cannot be processed when the default setup is enabled"), and
 # that refusal used to turn this job red on every push and PR although the
-# analysis itself succeeded. Default setup already uploads `actions` results to
+# analysis itself succeeded. Default setup uploads its configured language results to
 # the Security tab, so by default this workflow does not upload, and says so in
 # the run. To make this workflow the uploader instead: Settings -> Code security
 # -> CodeQL analysis -> disable default setup, then set the variable
@@ -48,20 +48,36 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # Default to `actions` — scaffolded repos rarely have JS/TS
-          # failures on every CodeQL run. The `actions` extractor scans
-          # workflow files which every repo has. Override per-repo if
-          # the scaffolded project actually contains JS/TS code.
-          # Per hypatia rule `codeql_language_matrix_mismatch`.
           - language: actions
+            build-mode: none
+          - language: javascript-typescript
+            build-mode: none
+          - language: rust
             build-mode: none
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Check scanned languages against tracked sources
+        if: matrix.language == 'actions'
+        run: |
+          bash scripts/check-codeql-languages.sh
+          bash tests/workflows/check_codeql_languages_test.sh
       - name: Gate refuses its negative controls
         run: bash tests/workflows/codeql_gate_test.sh
+      - name: Resolve the standard library for Rust claim fixtures
+        if: matrix.language == 'rust'
+        run: |
+          set -euo pipefail
+          rustup component add rust-src
+          sysroot=$(rustc --print sysroot)
+          src="$sysroot/lib/rustlib/src/rust/library"
+          test -f "$src/std/src/lib.rs"
+          cd tests/claims/fixtures
+          diff -u <(git ls-files '*.rs' | sort) <(jq -r '.crates[].root_module' rust-project.json | sort)
+          jq --arg sysroot "$sysroot" --arg src "$src" '. + {$sysroot, sysroot_src: $src}' rust-project.json > "$RUNNER_TEMP/claim-project.json"
+          cp "$RUNNER_TEMP/claim-project.json" rust-project.json
       - name: Initialize CodeQL
         uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.38.3 (4.38.1 blocked estate-wide; nexia-list#100)
         with:

@@ -10,7 +10,6 @@
 [tools]
 # Language runtimes
 node = "latest"
-python = "latest"
 rust = "latest"
 go = "latest"
 zig = "latest"
@@ -24,9 +23,13 @@ yarn = "latest"
 pnpm = "latest"
 just = "latest"   # the estate's task runner (Justfile)
 
+# Native commit checks
+"aqua:j178/prek" = "0.6.0"
+"aqua:koalaman/shellcheck" = "0.11.0"
+"aqua:editorconfig-checker/editorconfig-checker" = "3.11.1"
+"aqua:gitleaks/gitleaks" = "8.30.0"
+
 # Formatting & linting
-black = "latest"
-ruff = "latest"
 prettier = "latest"
 shfmt = "latest"
 stylua = "latest"
@@ -43,11 +46,10 @@ ninja = "latest"
 #   Already provided by a tool that IS listed above:
 #     cargo   -> ships with `rust`
 #     gofmt   -> ships with `go`
-#     pip     -> ships with `python`
 #
 #   Project-level dependencies, not system tools. These belong in
-#   package.json / pyproject.toml / mix.exs, not in a toolchain manager:
-#     vitest, jest, pytest, isort
+#   package.json / mix.exs, not in a toolchain manager:
+#     vitest, jest
 #
 #   Base system binaries that mise should not be shadowing on Linux:
 #     git, gnu-sed, gnu-grep, gnu-tar
@@ -64,8 +66,6 @@ ninja = "latest"
 
 [env]
 NODE_ENV = "development"
-PYTHONDONTWRITEBYTECODE = "1"
-PYTHONUNBUFFERED = "1"
 
 # ---------------------------------------------------------------------------
 # REMOVED — an `[alias]` section holding what were clearly meant to be tasks:
@@ -74,8 +74,8 @@ PYTHONUNBUFFERED = "1"
 #     task  = "go-task"
 #     build = "cargo build --release || npm run build || go build"
 #     test  = "cargo test || npm test || go test ./..."
-#     lint  = "ruff check . || prettier --check . || black --check ."
-#     fmt   = "ruff format . || prettier --write . || black ."
+#     lint  = "prettier --check ."
+#     fmt   = "prettier --write ."
 #
 # mise's `[alias]` maps an alias to a TOOL PLUGIN — it does not define tasks,
 # so none of these ever ran. mise also warns that `[alias]` is deprecated in

@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MPL-2.0
 #
-# rust-tool.sh — compile-on-demand runner for the single-file Rust mint tools.
+# rust-tool.sh — compile-on-demand runner for the Rust mint tools.
 #
 # Ruby was the previous implementation of these tools; it is not an
-# estate-authorised language, so they are Rust now. Each tool is a single
-# std-only file, which `rustc` compiles in well under a second with no
+# estate-authorised language, so they are Rust now. The tools use only
+# the standard library, so `rustc` compiles them directly with no
 # dependency resolution and no build system.
 #
 # Binaries are cached, and rebuilt only when the source is newer, so a machine
@@ -31,7 +31,8 @@ bin="$cache/$name"
 
 # Recompile only when the binary is missing or older than its source, so the
 # common case is a straight exec.
-if [ ! -x "$bin" ] || [ "$src" -nt "$bin" ]; then
+if [ ! -x "$bin" ] || [ "$src" -nt "$bin" ] ||
+    { [ "$name" = prune-dependabot-ecosystems ] && [ "$scripts_dir/prune_policy.rs" -nt "$bin" ]; }; then
     # The toolchain is needed to BUILD, not to RUN. Checking for rustc up
     # front made a cached binary unusable on a machine without one, which is
     # the common case in CI: the run is a straight exec. Only ask for rustc

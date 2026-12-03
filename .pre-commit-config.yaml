@@ -1,12 +1,7 @@
 # SPDX-License-Identifier: MPL-2.0
-# Pre-commit hooks for hyperpolymath RSR repos.
-# Install: pip install pre-commit && pre-commit install
-# Run manually: pre-commit run --all-files
-
+# Run with mise exec -- prek run --all-files, or use prek run for staged files.
 repos:
-  # --- Standard hooks ---
-  - repo: https://github.com/pre-commit/pre-commit-hooks
-    rev: v6.0.0
+  - repo: builtin
     hooks:
       - id: trailing-whitespace
       - id: end-of-file-fixer
@@ -18,42 +13,39 @@ repos:
       - id: check-added-large-files
         args: ['--maxkb=1024']
 
-  # --- A2ML manifest validation ---
-  - repo: https://github.com/hyperpolymath/a2ml-pre-commit
-    rev: 40adffc73f2d4be1e8dfda8a7de93e4fc11730dc  # a2ml-pre-commit @ main 2026-06-23
+  - repo: local
     hooks:
       - id: validate-a2ml
         name: Validate A2ML manifests
-
-  # --- K9 contract validation ---
-  - repo: https://github.com/hyperpolymath/k9-pre-commit
-    rev: 9b82e1f7a6b6c0f99df72c145d7dee8851803c30  # k9-pre-commit @ main 2026-06-23
-    hooks:
+        entry: env INPUT_PATH=. bash .githooks/validate-a2ml.sh
+        language: system
+        files: '\.a2ml$'
+        pass_filenames: false
       - id: validate-k9
         name: Validate K9 contracts
-
-  # --- Shell linting ---
-  - repo: https://github.com/shellcheck-py/shellcheck-py
-    rev: v0.11.0.1-1
-    hooks:
+        entry: env INPUT_PATH=. bash .githooks/validate-k9.sh
+        language: system
+        files: '\.k9(\.ncl)?$'
+        pass_filenames: false
       - id: shellcheck
-
-  # --- EditorConfig ---
-  - repo: https://github.com/editorconfig-checker/editorconfig-checker.python
-    rev: 3.11.1
-    hooks:
+        name: ShellCheck
+        entry: shellcheck
+        language: system
+        types: [shell]
+        exclude_types: [zsh]
+        require_serial: true
       - id: editorconfig-checker
+        name: Check EditorConfig rules
+        entry: editorconfig-checker
+        language: system
+        types: [text]
+        require_serial: true
         exclude: '(\.git|node_modules|target|_build|deps|\.|external_corpora|\.lake)/'
-
-  # --- Secret detection ---
-  - repo: https://github.com/gitleaks/gitleaks
-    rev: v8.30.0
-    hooks:
       - id: gitleaks
-
-  # --- Arrival pack drift: CLAUDE.md must stay in sync with a2ml ---
-  - repo: local
-    hooks:
+        name: Detect hardcoded secrets
+        entry: gitleaks git --pre-commit --redact --staged --verbose
+        language: system
+        pass_filenames: false
       - id: validate-claude-md
         name: CLAUDE.md arrival pack in sync with a2ml
         entry: bash .machine_readable/arrival-pack/verify.sh

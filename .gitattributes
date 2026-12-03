@@ -14,6 +14,7 @@
 *.adb   text eol=lf diff=ada
 *.ads   text eol=lf diff=ada
 *.hs    text eol=lf
+verification/proofs/coq/*.v text eol=lf linguist-language=Coq
 *.chpl  text eol=lf
 *.scm   text eol=lf
 *.zig   text eol=lf
