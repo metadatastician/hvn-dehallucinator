@@ -135,6 +135,21 @@ both the target directory and the verifier. The default verifier is
 `rescript` (`engine/verify_register.sh`). The agent may _request_ a re-measurement; it may not
 _supply_ the result, and it may not choose what is measured.
 
+=== Completion needs evidence
+
+Autoformal Fidelity defines an added artefact element as one whose evidence
+fibre is empty. Its https://github.com/hyperpolymath/autoformal-fidelity/blob/54df2775292b0a8568ae2722fb8a7f275b9d26ad/src/Fidelity/Crossing.agda#L51[roundtrip-no-collapse theorem]
+shows that a successful round trip rules out collapsing distinct source
+elements. The computed https://github.com/hyperpolymath/autoformal-fidelity/blob/54df2775292b0a8568ae2722fb8a7f275b9d26ad/src/Fidelity/Crossing.agda#L75[blind-spot witness]
+both round-trips and contains an output with no source (`blindspot-roundtrips`
+and `blindspot-adds`).
+
+For HVN this motivates separating an agent's completion claim from the
+verifier's measurement. Only the latter can witness completion on the
+bound target. The upstream theorem is about a source-to-artefact crossing.
+HVN's completion invariant has its own argument in
+link:verification/proofs/agda/Fibre.agda[`Fibre.agda`].
+
 == The Guarantee
 
 *`completed` and `status` are only ever derived from the verifier, run on the
