@@ -14,6 +14,10 @@
 --                     0 makes COMPLETE vacuous; PR #60)            exit 1
 --   init-from r       a counted baseline n > 0 as init; a counted 0
 --                     or a failed reading: refused, untouched       exit 1
+--   init-unbound      init or init-from naming a verifier that does   exit 1
+--                     not resolve on the allowlist: refused, untouched
+--                     (ADR 0004; a bound verifier later revoked or
+--                     missing is a failed reading, update failed)
 --   attempt           refuseIfStopped; bumpOrTrip                    exit 0 / 1 / 3
 --   update r          on a 0-item state: refused, untouched        exit 1
 --                     (PR #60, issue #61); otherwise
@@ -45,7 +49,7 @@
 --                          non-reset commands
 --   verify-read-only, verify-unmeasured, show-read-only, init-resets,
 --   init-from-measures,
---   init-from-failed-unchanged
+--   init-from-failed-unchanged, init-unbound-refused (ADR 0004)
 --   within-preserved       the attempt budget bounds every run: a state that
 --                          is not stopped has attempts <= total + 5
 --   bounded-preserved      completed <= total
@@ -118,6 +122,9 @@ data Reading : Set where
 data Command : Set where
   init      : Nat → Command
   init-from : Reading → Command
+  -- init or init-from naming a verifier that does not resolve on the
+  -- allowlist (malformed, unlisted, missing; ADR 0004): refused, untouched.
+  init-unbound : Command
   attempt   : Command
   update    : Reading → Command
   verify    : Reading → Command
@@ -182,6 +189,7 @@ step (init (suc n))          s = task (suc n) 0 0 running , ok
 step (init-from (counted zero))    s = s , refused
 step (init-from (counted (suc n))) s = task (suc n) 0 0 running , ok
 step (init-from failed)      s = s , refused
+step init-unbound           s = s , refused
 step attempt                 s = guarded (status s) s charged
 step (update (counted m))    s = baselined s (measured m)
 step (update failed)         s = baselined s unconfirmed
@@ -266,6 +274,7 @@ guarantee (init (suc n))                s ()
 guarantee (init-from (counted zero))    s e = inl e
 guarantee (init-from (counted (suc n))) s ()
 guarantee (init-from failed)      s e = inl e
+guarantee init-unbound            s e = inl e
 guarantee attempt (task t c a emergency-stop) e = inl e
 guarantee attempt (task t c a running)  e =
   inl (attempt-keeps ((t + 5) < suc a) t c a running e)
@@ -430,6 +439,11 @@ init-from-zero-refused s = refl
 init-from-failed-unchanged : (s : TaskState) → step (init-from failed) s ≡ (s , refused)
 init-from-failed-unchanged s = refl
 
+-- A baseline whose verifier does not resolve on the allowlist is refused and
+-- leaves the state untouched (ADR 0004).
+init-unbound-refused : (s : TaskState) → step init-unbound s ≡ (s , refused)
+init-unbound-refused s = refl
+
 ------------------------------------------------------------------------
 -- Invariants preserved by every command
 
@@ -479,6 +493,7 @@ within-preserved (init (suc n))                s w = inr z≤n
 within-preserved (init-from (counted zero))    s w = w
 within-preserved (init-from (counted (suc n))) s w = inr z≤n
 within-preserved (init-from failed)      s w = w
+within-preserved init-unbound            s w = w
 within-preserved attempt (task t c a st) w =
   within-guarded t c a st charged charged-tot charged-att w
 within-preserved (update (counted m)) (task zero c a st) w = w
@@ -507,6 +522,7 @@ bounded-preserved (init (suc n))                s p = z≤n
 bounded-preserved (init-from (counted zero))    s p = p
 bounded-preserved (init-from (counted (suc n))) s p = z≤n
 bounded-preserved (init-from failed)      s p = p
+bounded-preserved init-unbound            s p = p
 bounded-preserved attempt (task t c a emergency-stop) p = p
 bounded-preserved attempt (task t c a running)  p = bounded-tripOr ((t + 5) < suc a) t c a running  charged p p
 bounded-preserved attempt (task t c a complete) p = bounded-tripOr ((t + 5) < suc a) t c a complete charged p p
@@ -547,6 +563,7 @@ complete-has-baseline (init (suc n))                s p ()
 complete-has-baseline (init-from (counted zero))    s p = p
 complete-has-baseline (init-from (counted (suc n))) s p ()
 complete-has-baseline (init-from failed)            s p = p
+complete-has-baseline init-unbound                    s p = p
 complete-has-baseline attempt (task t c a emergency-stop) p = p
 complete-has-baseline attempt (task t c a running)  p =
   baselined-tripOr ((t + 5) < suc a) t c a running  charged (λ ()) (λ ())

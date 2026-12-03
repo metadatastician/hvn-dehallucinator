@@ -130,9 +130,9 @@ The fix is a *Harvard architecture*: separate the two memories.
 
 Task state lives in `state/state.txt`, which is local and untracked: it binds an
 absolute, machine-specific target, so `Engine init <n> <target>` or
-`Engine init-from <target>` creates it on each machine. Progress is measured by
-`engine/verify_register.sh`, run on the target directory bound when the
-baseline was set. The agent may _request_ a re-measurement; it may not
+`Engine init-from <target>` creates it on each machine. The baseline binds
+both the target directory and the verifier. The default verifier is
+`rescript` (`engine/verify_register.sh`). The agent may _request_ a re-measurement; it may not
 _supply_ the result, and it may not choose what is measured.
 
 == The Guarantee
@@ -150,8 +150,9 @@ implementation did not do — see <<The Incident (2026-08-23/24)>> below.
   an agent cannot point the verifier at an empty one. (Until 2026-11-09,
   `update <targetdir>` measured whatever directory it was given.) Binding a
   different target is the deliberate reset, and the engine announces it.
-* `update` runs the verifier and derives `remaining` from its output: a
-  natural number, or no count at all.
+* `update` runs the bound verifier. A reading contains the natural-number
+  count and the echoed baseline N. A missing or mismatched echo is a failed
+  measurement.
 * `COMPLETE` is reachable only when the verifier itself returns `0`.
 * If the verifier cannot run, the engine exits non-zero and writes no progress.
   A recorded `COMPLETE` is demoted to `RUNNING`, because nothing now confirms
@@ -175,20 +176,24 @@ yet proved, is in `docs/status/PROOF-STATUS.adoc`.
 
 [source,text]
 ----
-Engine init <total> <targetdir>  set the baseline explicitly; bind the target
-Engine init-from <targetdir>     set the baseline by MEASURING the target; bind it
+Engine init <total> <targetdir> [--verifier <name>]
+                                 set the baseline explicitly; bind target and verifier
+Engine init-from <targetdir> [--verifier <name>]
+                                 measure the baseline; bind target and verifier
 Engine attempt                   record an attempt (arms the circuit breaker)
 Engine update                    re-measure the bound target and record progress
 Engine verify                    print the bound target's count; no state change
-Engine status                    print current state, the bound target included
+Engine status                    print current state, including target and verifier
 ----
 
 Run with `runghc engine/Engine.hs <command>` (needs only GHC — `process`,
 `directory` and `filepath` are boot packages) or compile with
 `ghc engine/Engine.hs`.
 
-The repo root is found by walking up from the working directory, or from
-`$HARVARD_ROOT`. The engine is not cwd-dependent.
+The repo root contains `engine/Engine.hs` and `state/`. The engine finds it
+by walking up from the working directory or by using `$HARVARD_ROOT`.
+See link:docs/decisions/0004-verifier-bound-at-baseline.adoc[ADR 0004] for
+the verifier allowlist and the measurement protocol.
 
 Exit codes: `0` ok · `1` bad state, bad argument value or stopped engine ·
 `2` usage · `3` circuit breaker tripped · `4` verification could not be
@@ -196,14 +201,14 @@ obtained (by `update` or by `verify`).
 
 === State file
 
-`state/state.txt`, five positional lines: `totalItems`, `completed`,
-`attempts`, `status`, `target`. Counts are natural numbers, `completed` is at
+`state/state.txt` has six positional lines: `totalItems`, `completed`,
+`attempts`, `status`, `target`, and `verifier`. Counts are natural numbers, `completed` is at
 most `totalItems`, and `totalItems` is at most 10^12. Status is one of
 `RUNNING`, `COMPLETE`, `EMERGENCY_STOP`. `target` is the canonical absolute
-path bound at the baseline. A file that breaks any of these is refused with
-the field named, never acted on. A four-line file from before the target was
-bound is refused too: set the baseline again with `init-from`. Writes are
-atomic (temp + rename).
+path bound at the baseline, and `verifier` is the bound allowlist name.
+Four- and five-line files require a new baseline. Use `init-from` to
+measure it, or `init` to supply N explicitly for a `needs-n` verifier.
+Writes are atomic (temp + rename).
 
 === The circuit breaker
 

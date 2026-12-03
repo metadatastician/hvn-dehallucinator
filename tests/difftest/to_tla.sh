@@ -15,7 +15,7 @@
 set -euo pipefail
 traces="$1"; dir="$2"; mkdir -p "$dir"
 cls() { case "$1" in
-  i[0-9]*) echo "\"init\",99,${1#i}";; f[0-9]*) echo "\"initfrom\",${1#f},99";; ff) echo '"ro",99,99';;
+  i[0-9]*) echo "\"init\",99,${1#i}";; ix|fx|fn) echo '"refusedbind",99,99';; in) echo '"init",99,2';; ue) echo '"updf",99,99';; ve) echo '"ro",99,99';; f[0-9]*) echo "\"initfrom\",${1#f},99";; ff) echo '"ro",99,99';;
   at) echo '"attempt",99,99';; u[0-9]*) echo "\"updm\",${1#u},99";; uf|un) echo '"updf",99,99';;
   v[0-9]*) echo "\"ro\",${1#v},99";; vf) echo '"ro",99,99';; st) echo '"ro",99,99';; *) echo "\"BAD-$1\",99,99";; esac; }
 {
