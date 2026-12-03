@@ -18,6 +18,17 @@ the engine prints the blind-spot witness (`engine/Engine.hs`, `WITNESS regress`)
 Haruspex runs the same check *before* any tokens are spent, on the first
 crossing: from what the author intends to the prompt that is sent.
 
+At this first crossing, Autoformal Fidelity's
+https://github.com/hyperpolymath/autoformal-fidelity/blob/54df2775292b0a8568ae2722fb8a7f275b9d26ad/src/Fidelity/Crossing.agda#L51[`roundtrip-no-collapse`]
+rules out conflating distinct source elements when a round trip succeeds.
+Its computed https://github.com/hyperpolymath/autoformal-fidelity/blob/54df2775292b0a8568ae2722fb8a7f275b9d26ad/src/Fidelity/Crossing.agda#L75[blind-spot witness]
+also has a passing round trip and a target element with no source
+(`blindspot-roundtrips` and `blindspot-adds`). The corresponding design
+question for Haruspex is whether the declared context supports the claim or
+value the prompt asks for. Its verdict follows from the finite-context
+checker below. A pair of disagreeing readings witnesses non-identification,
+which the checker distinguishes from an empty case.
+
 Every prompt asks a question of a context: a claim to confirm or a value to
 report. Haruspex decides, before the prompt is sent, whether the context it will
 be given can settle that question. It answers in one of three ways:
