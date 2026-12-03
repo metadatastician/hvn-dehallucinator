@@ -59,12 +59,12 @@ jobs:
 
       - name: Checkout
         if: steps.cfg.outputs.configured == 'true'
-        uses: actions/checkout@v7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0   # full history for accurate new-code detection
 
       - name: SonarQube Scan
         if: steps.cfg.outputs.configured == 'true'
-        uses: SonarSource/sonarqube-scan-action@v8.5.1
+        uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
