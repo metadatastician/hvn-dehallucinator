@@ -19,4 +19,4 @@ permissions:
 
 jobs:
   governance:
-    uses: metadatastician/standards/.github/workflows/governance-reusable.yml@3bf87d8d5ab6841cafbba9699e9622bf8e8c4aaf # main 2026-12-01: standards#1723, its lockfile verify accepts job-level suite reusable calls
+    uses: metadatastician/standards/.github/workflows/governance-reusable.yml@d465b1ad6db94a24ae76d97399cbce9a840b893b # standards#1727: inline DEED and K9 at the reviewed workflow commit
