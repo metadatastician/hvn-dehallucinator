@@ -28,8 +28,21 @@ command -v jq >/dev/null 2>&1 || { echo "codeql-gate: jq is required" >&2; exit 
 blocking=0; total=0
 for f in "$@"; do
   [ -s "$f" ] || { echo "codeql-gate: $f is missing or empty; no analysis is not a pass" >&2; exit 2; }
-  jq -e '.runs | type == "array"' "$f" >/dev/null 2>&1 \
-    || { echo "codeql-gate: $f is not SARIF (no .runs array)" >&2; exit 2; }
+  # CodeQL emits a results array even for a clean scan. An absent run,
+  # a different tool or an unsuccessful invocation cannot attest this gate.
+  jq -es '
+    def completed_codeql_run:
+      .tool.driver.name == "CodeQL" and (.results | type == "array") and
+      (if has("invocations") then
+         (.invocations | type == "array" and all(.[]; .executionSuccessful == true))
+       else true end);
+    length == 1 and (.[0] |
+      .version == "2.1.0" and (.runs | type == "array" and length > 0 and
+        all(.[]; completed_codeql_run)))
+  ' "$f" >/dev/null 2>&1 || {
+    echo "codeql-gate: $f lacks a complete CodeQL SARIF 2.1.0 analysis" >&2
+    exit 2
+  }
   # One line per unsuppressed result: <level><TAB><workflow-command annotation>.
   rows="$(jq -r '
     def esc:  gsub("%"; "%25") | gsub("\r"; "%0D") | gsub("\n"; "%0A") | gsub("\t"; " ");

@@ -57,11 +57,28 @@ expect "a missing file" 2 "$WORK/absent.sarif"
 : > "$WORK/zero.sarif"; expect "an empty file" 2 "$WORK/zero.sarif"
 echo '{}' > "$WORK/notsarif.sarif"; expect "JSON that is not SARIF" 2 "$WORK/notsarif.sarif"
 
+# A valid JSON envelope alone says nothing about whether CodeQL ran.
+for control in \
+  '.version = "unknown"' \
+  '.runs = []' \
+  '.runs = [null]' \
+  '.runs[0].tool.driver.name = "other"' \
+  'del(.runs[0].results)' \
+  '.runs += [.runs[0] + {invocations:[{executionSuccessful:false}]}]'; do
+  jq "$control" "$WORK/empty.sarif" > "$WORK/incomplete.sarif"
+  expect "incomplete analysis: $control" 2 "$WORK/incomplete.sarif"
+done
+cat "$WORK/empty.sarif" "$WORK/empty.sarif" > "$WORK/concatenated.sarif"
+expect "two reports concatenated into one file" 2 "$WORK/concatenated.sarif"
+jq '.runs[0].invocations = [{executionSuccessful:true}]' "$WORK/empty.sarif" > "$WORK/completed.sarif"
+expect "successful invocation with no findings" 0 "$WORK/completed.sarif"
+
 echo "== annotations =="
 out="$(bash "$GATE" "$(sarif ann '[{"ruleId":"actions/a","level":"error","message":{"text":"line one\nline, two: 100%"},"locations":[{"physicalLocation":{"artifactLocation":{"uri":"dir/a,b.yml"},"region":{"startLine":7}}}]}]')" 2>&1)"
 want='::error file=dir/a%2Cb.yml,line=7,title=CodeQL actions/a (error)::line one%0Aline, two: 100%25'
 if grep -qxF -- "$want" <<<"$out"; then printf '  PASS  %s\n' "file, line and message escaped for the runner"; pass=$((pass+1))
 else printf '  FAIL  annotation\n  want: %s\n  got:\n%s\n' "$want" "$out"; fail=$((fail+1)); fi
 
+if (( fail == 0 && pass > 0 )); then printf '%d tests passed (CodeQL gate controls)\n' "$pass"; fi
 printf '\n%s\n' "PASS=$pass FAIL=$fail"
 [ "$fail" -eq 0 ] || exit 1

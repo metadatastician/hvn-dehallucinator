@@ -26,111 +26,35 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
-      - name: Install panic-attack (if available)
-        id: install
+          persist-credentials: false
+      - name: Build the pinned static scanner
+        env:
+          ASSAIL_REV: 38051a077b8b630f6a51cf1f981f1b51d1db634b
+          CARGO_PROFILE_DEV_DEBUG: "0"
+        working-directory: ${{ runner.temp }}
         run: |
-          # Try to fetch the latest release binary from the org
-          PA_URL="https://github.com/hyperpolymath/panic-attack/releases/latest/download/panic-attack-linux-x86_64"
-          if curl -fsSL --head "$PA_URL" >/dev/null 2>&1; then
-            curl -fsSL -o /usr/local/bin/panic-attack "$PA_URL"
-            chmod +x /usr/local/bin/panic-attack
-            echo "installed=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "::notice::panic-attack binary not available — skipping assail"
-            echo "installed=false" >> "$GITHUB_OUTPUT"
-          fi
-      - name: Run panic-attack assail
+          git init -q assail-source
+          cd assail-source
+          git fetch -q --depth=1 --no-tags https://github.com/hyperpolymath/panic-attack.git "$ASSAIL_REV"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$ASSAIL_REV"
+          cargo build --locked --no-default-features --bin panic-attack --target-dir "$RUNNER_TEMP/assail-build"
+          "$RUNNER_TEMP/assail-build/debug/panic-attack" --version
+      - name: Validate scanner and gate controls
+        run: bash tests/workflows/assail_gate_test.sh "$RUNNER_TEMP/assail-build/debug/panic-attack"
+      - name: Run static assail and check coverage and critical findings
         id: assail
-        if: steps.install.outputs.installed == 'true'
-        run: |
-          set +e
-          panic-attack assail --format json . > panic-attack-findings.json
-          PA_EXIT=$?
-          set -e
-
-          # Same defect class as the Hypatia job below: `2>&1` folded the
-          # scanner's stderr into the JSON payload, so every jq parse failed,
-          # every count silently became 0 via `|| echo 0`, and "Fail on critical
-          # findings" could never fire on any input. Keep stderr on the log.
-          if [ ! -s panic-attack-findings.json ]; then
-            echo "[]" > panic-attack-findings.json
-          fi
-
-          # Deliberately a WARNING, not a failure. panic-attack is a downloaded
-          # release binary whose exit-code and output contract are not verified
-          # here, and it has no confirmed --exit-zero equivalent, so we surface a
-          # malformed payload in the log rather than block on an unverified tool.
-          # Promote to `exit 1` (as the Hypatia job does) once that contract is
-          # confirmed -- see the follow-up issue linked from this PR.
-          if ! jq -e 'type == "array"' panic-attack-findings.json >/dev/null 2>&1; then
-            echo "::warning::panic-attack output is not a JSON array (exit ${PA_EXIT}); counts below are unreliable"
-          fi
-
-          # Parse finding counts
-          TOTAL=$(jq '. | length' panic-attack-findings.json 2>/dev/null || echo 0)
-          CRITICAL=$(jq '[.[] | select(.severity == "critical")] | length' panic-attack-findings.json 2>/dev/null || echo 0)
-          HIGH=$(jq '[.[] | select(.severity == "high")] | length' panic-attack-findings.json 2>/dev/null || echo 0)
-          MEDIUM=$(jq '[.[] | select(.severity == "medium")] | length' panic-attack-findings.json 2>/dev/null || echo 0)
-          LOW=$(jq '[.[] | select(.severity == "low")] | length' panic-attack-findings.json 2>/dev/null || echo 0)
-
-          echo "total=$TOTAL" >> "$GITHUB_OUTPUT"
-          echo "critical=$CRITICAL" >> "$GITHUB_OUTPUT"
-          echo "high=$HIGH" >> "$GITHUB_OUTPUT"
-          echo "medium=$MEDIUM" >> "$GITHUB_OUTPUT"
-          echo "low=$LOW" >> "$GITHUB_OUTPUT"
-          echo "exit_code=$PA_EXIT" >> "$GITHUB_OUTPUT"
-      - name: Emit check annotations
-        if: steps.install.outputs.installed == 'true'
-        run: |
-          # Convert JSON findings into GitHub Actions annotations
-          # Findings carry no `.message` (keys: action,file,line,reason,rule_module,
-          # severity,type), so every annotation read "null". `.file` is an absolute
-          # runner path, which GitHub cannot anchor to the diff, so it is made
-          # workspace-relative here.
-          jq -r --arg ws "$GITHUB_WORKSPACE" '.[] | select(.file != null) |
-            (.file | ltrimstr($ws + "/")) as $f |
-            (.reason // .message // .type // "finding") as $m |
-            if .severity == "critical" then
-              "::error file=\($f),line=\(.line // 1)::[panic-attack] \($m)"
-            elif .severity == "high" then
-              "::error file=\($f),line=\(.line // 1)::[panic-attack] \($m)"
-            else
-              "::warning file=\($f),line=\(.line // 1)::[panic-attack] \($m)"
-            end
-          ' panic-attack-findings.json || true
-      - name: Write step summary
-        if: steps.install.outputs.installed == 'true'
-        run: |
-          cat <<EOF >> "$GITHUB_STEP_SUMMARY"
-          ## panic-attack assail Results
-
-          | Severity | Count |
-          |----------|-------|
-          | Critical | ${{ steps.assail.outputs.critical }} |
-          | High     | ${{ steps.assail.outputs.high }} |
-          | Medium   | ${{ steps.assail.outputs.medium }} |
-          | Low      | ${{ steps.assail.outputs.low }} |
-          | **Total**| ${{ steps.assail.outputs.total }} |
-          EOF
-      - name: Create stub findings (when panic-attack unavailable)
-        if: steps.install.outputs.installed != 'true'
-        run: |
-          echo "[]" > panic-attack-findings.json
-          echo "## panic-attack assail" >> "$GITHUB_STEP_SUMMARY"
-          echo "" >> "$GITHUB_STEP_SUMMARY"
-          echo "Skipped: panic-attack not available in this environment." >> "$GITHUB_STEP_SUMMARY"
-      - name: Upload panic-attack findings
+        run: bash scripts/run-assail-gate.sh "$RUNNER_TEMP/assail-build/debug/panic-attack" "$GITHUB_WORKSPACE" "$RUNNER_TEMP/assail-output"
+      - name: Upload validated findings and measured inventory
+        if: ${{ !cancelled() && steps.assail.outputs.valid == 'true' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: panic-attack-findings
-          path: panic-attack-findings.json
+          path: |
+            ${{ runner.temp }}/assail-output/panic-attack-findings.json
+            ${{ runner.temp }}/assail-output/panic-attack-inventory.json
+          if-no-files-found: error
           retention-days: 90
-      - name: Fail on critical findings
-        if: steps.install.outputs.installed == 'true' && steps.assail.outputs.critical > 0
-        run: |
-          echo "::error::panic-attack found ${{ steps.assail.outputs.critical }} critical issue(s) — blocking merge"
-          exit 1
   # ---------------------------------------------------------------------------
   # Job 2: hypatia-scan
   #
@@ -378,12 +302,11 @@ jobs:
           PA_FILE="findings/panic-attack-findings.json"
           HYP_FILE="findings/hypatia-findings.json"
 
-          # Ensure both files exist and are valid JSON arrays
-          for f in "$PA_FILE" "$HYP_FILE"; do
-            if [ ! -s "$f" ] || ! jq empty "$f" 2>/dev/null; then
-              echo "[]" > "$f"
-            fi
-          done
+          # The static assail producer only publishes validated results.
+          jq -es 'length == 1 and (.[0] | type == "array")' "$PA_FILE" >/dev/null
+          if [ ! -s "$HYP_FILE" ] || ! jq empty "$HYP_FILE" 2>/dev/null; then
+            echo "[]" > "$HYP_FILE"
+          fi
 
           # Tag each finding with its source scanner
           jq '[.[] | . + {"scanner": "panic-attack"}]' "$PA_FILE" > /tmp/pa-tagged.json
