@@ -29,6 +29,9 @@ jobs:
     if: vars.CONTAINER_CI == 'true'
     runs-on: ${{ fromJSON(vars.CONTAINER_RUNNER || '["self-hosted","owned","container"]') }}
     timeout-minutes: 30
+    defaults:
+      run:
+        shell: sh
     permissions:
       contents: read
     steps:

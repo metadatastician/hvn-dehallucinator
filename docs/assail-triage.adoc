@@ -1,0 +1,82 @@
+// SPDX-License-Identifier: CC-BY-SA-4.0
+= Static scanner evidence for HVN
+
+== Reproduce the gate
+
+The workflow builds the standard CLI from hyperpolymath/panic-attack commit
+`38051a077b8b630f6a51cf1f981f1b51d1db634b` with its committed Cargo.lock
+and invokes only static `assail`. To reproduce with that binary, run
+`bash tests/workflows/assail_gate_test.sh /path/to/panic-attack` and then
+`bash scripts/run-assail-gate.sh /path/to/panic-attack "$PWD" /new/output/dir`.
+Choose an output directory outside the repository for each invocation.
+The validated findings and per-input inventory remain available when partial
+coverage or a critical finding blocks the gate. The inventory's excluded
+inputs record the scanner's scope.
+A checked-in classification can mark findings as suppressed. The normalized
+output retains each one and its severity. The control compares the analyzed
+paths and content hashes before and after adding a genuine classification.
+Built-in scope exclusions include symlinks and named build/vendor directories.
+Changes to the workflow, filter or tests themselves require review.
+
+The shared PROVEN `actions/custom-tools-check` at
+`945910fa779f049f71d8026d6ca364fa2073ec6b` requires installed Pons and
+panic-attack and treats assail findings as report-only. HVN also needs its
+existing critical-finding gate and per-finding artefact for the fleet depositor.
+
+== Findings at the merged PR 68 revision
+
+These observations are dated 2026-12-03 UTC and apply to HVN commit
+`47745da5e7fee21c0fa179a5a376a6496f0d682f`.
+
+Pons 0.1.0 reported no findings across six Rust and JavaScript files.
+A separate JavaScript constant-condition control produced one finding and its
+variable-condition counterpart produced zero. The engine is Haskell.
+
+The installed panic-attack 2.5.5 reported one high and nine medium findings.
+Its 35 per-file statistics records do not supply a total scan denominator.
+
+[cols="1,3,4",options="header"]
+|===
+|Count |Location |Disposition
+
+|1 high | `engine/Engine.hs` |The only literal matching the reported panic
+pattern is a comment describing the old implementation at line 200. The
+2.6.0 Haskell detector counts that literal twice and includes comments.
+
+|1 medium | `tests/e2e.sh` |Both references to the flagged fixed temporary
+path are commented-out template examples at lines 96 and 99. The file needs
+executed end-to-end assertions before it supplies test evidence.
+
+|3 medium | `.machine_readable/arrival-pack/extract.sh`,
+`.machine_readable/coaptation/extract-facts.sh`, `scripts/check-proofs.sh`
+|The heuristic reports file-level counts of potentially unquoted expansions.
+The extractors parse local metadata and the proof script selects a named
+prover. Each flagged shell expansion needs a quoting and argument-flow review.
+
+|4 medium | `tests/claim_test.sh`, `tests/guarantee_test.sh`,
+`tests/hardening_test.sh`, `tests/witness_test.sh`
+|These test harnesses build fixtures and invoke local commands. The checker
+does not attribute its counts to individual lines. Version 2.6.0 marks
+guarantee and hardening as suppressed. The gate retains all four for review.
+
+|1 medium | `scripts/prune-dependabot-ecosystems.rs` |The CLI reads the full
+file supplied by its caller, accumulates entry strings, clones retained
+entries and builds a replacement string. Multiple allocations scale with
+file size. The observed repo-mint caller supplies a local Dependabot file.
+|===
+
+The independently built 2.6.0 scanner produced 4 high and 22 medium findings,
+including two labelled as suppressed, and zero critical findings on the same
+commit. It identified three mutable container base image declarations, twelve
+plaintext service URL settings and fixed temporary paths in two workflows.
+The container references and transport assumptions need review in the context
+of the published image and deployment network. The previous comment-only E2E
+path was absent from this version's report.
+
+On the unmodified commit the scanner analyzed 192 of 194 candidates and
+excluded 333 inputs by its documented scope. The JSON adapter rejected the
+devcontainer's leading comment header. The shell adapter could not infer the
+interpreter for the dynamically selected container runner. The configuration
+uses strict JSON with its copyright and licence in a sidecar. The container job
+declares the POSIX shell its commands use. The gate controls reverse both
+changes and check the resulting inventory gaps.

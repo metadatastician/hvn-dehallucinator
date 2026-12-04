@@ -1,9 +1,3 @@
-// SPDX-License-Identifier: MPL-2.0
-// Copyright (c) 2026 Jonathan D.A. Jewell (hyperpolymath) <j.d.a.jewell@open.ac.uk>
-//
-// Dev Container configuration for Harvard Dehallucinator
-// Works with: VS Code Dev Containers, GitHub Codespaces, Gitpod
-// Container runtime: Podman (recommended) or any OCI-compliant runtime
 {
   "name": "Harvard Dehallucinator",
 
