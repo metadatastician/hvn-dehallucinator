@@ -116,3 +116,40 @@ a container, or a Guix shell with `--container`.
 === Neutral
 
 * Target-executing verifiers wait on the sandbox, an estate-wide item.
+
+== Implementation note: the sandbox (2026-12-07)
+
+The sandbox requirement above now has an implementation, built as the owner
+chose (GNU Guix `shell --container`): `engine/sandbox/run-sandboxed.sh`. It
+runs a verifier script on a COPY of the target inside a container with no
+network, a read-only copy of the target (symlinks kept as symlinks, never
+dereferenced), a discarded scratch directory, a clean environment, bounded
+wall clock, CPU, memory, file size and output, and only the first line of
+stdout coming back. It exits 2 and says so when Guix is missing; it never falls
+back to running the verifier outside a container.
+
+What was tested, in `tests/sandbox_test.sh` (`just test-sandbox`): each
+requirement above as an attempt to break it from inside the container, a
+positive control, and nine WEAKENED copies of the wrapper (network granted, the
+caller's environment passed in, symlinks dereferenced, a writable target, host
+`/tmp` exposed, limits removed, scratch kept, a fallback to running outside, no
+timeout), each of which must fail its own check. `tests/sandbox_claim_test.sh`
+runs the real cargo claim verifier through it end to end: the claim fixtures
+give the same answers inside the sandbox, and a hostile crate whose build script
+and tests try to read the state file and the caller's environment, see a network
+interface and write on the host is contained (and leaks when run outside).
+
+Stated limits, not hidden:
+
+* the number of processes is bounded only by the wall-clock timeout, which ends
+  the whole container (a PID namespace); there is no cgroup, so no process-count
+  or CPU-share limit beyond `ulimit`;
+* the container shares the host kernel, and `guix` plus a running `guix-daemon`
+  with substitute keys authorised is a hard dependency; CI does not provide it yet,
+  so neither test is wired into CI (an owner decision: it adds a workflow and its
+  lock entries);
+* the Guix Rust is 1.60.0, so a crate needing a newer toolchain does not build
+  inside the sandbox;
+* the sandbox does not make a verifier correct, only contained. Decision 5 still
+  stands: `engine/verifiers.allow` holds no entries, and listing a
+  target-executing verifier is the owner's review decision.

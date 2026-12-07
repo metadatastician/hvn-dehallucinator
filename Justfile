@@ -141,6 +141,13 @@ test-verbose:
     @echo "Running tests (verbose)..."
     # TODO: Replace with verbose test command
 
+# The Guix sandbox (engine/sandbox/run-sandboxed.sh): containment checks, the
+# weakened-sandbox negative controls, and the real claim verifier end to end.
+# Needs guix + guix-daemon; fails loudly without them (no skip).
+test-sandbox:
+    bash tests/sandbox_test.sh
+    bash tests/sandbox_claim_test.sh
+
 # Smoke test
 test-smoke:
     @echo "Smoke test..."
