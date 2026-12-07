@@ -6,7 +6,7 @@
 :toclevels: 2
 
 [horizontal]
-Status:: DRAFT plan. Nothing here is wired and no workflow is added by this document. It depends on PR #73 (`engine/sandbox/run-sandboxed.sh`, `tests/sandbox_test.sh`, `tests/sandbox_claim_test.sh`, `just test-sandbox`), which was a draft when this was written.
+Status:: DRAFT plan, with the runner spike done once (2026-12-07). Nothing here is wired and no workflow is added by this document. It depends on PR #73 (`engine/sandbox/run-sandboxed.sh`, `tests/sandbox_test.sh`, `tests/sandbox_claim_test.sh`, `just test-sandbox`), which was a draft when this was written.
 Why:: The sandbox is the control that lets a verifier run the target's code (ADR 0004, decision 5). Until CI runs its tests, a regression in it is invisible: the nine weakened-wrapper controls and the hostile-crate test only guard the sandbox if something runs them on every change.
 Decides:: What to build, in what order, and which steps are the owner's. The owner ruled the Guix container the estate-wide verifier sandbox, with PR #73 as the reference implementation (hub note, 2026-12-07).
 
@@ -21,29 +21,38 @@ Everything in this section was run in one cloud container (Ubuntu 24.04, root an
 * `tests/sandbox_claim_test.sh`: 9 pass, 0 fail.
 * Both files were also run as `nobody` (uid 65534): the same 38 and 9.
 
-== What is NOT known: assumptions about a GitHub-hosted runner
+== The runner assumptions, tested once (2026-12-07)
 
-None of these has been tested. Each one is a place the plan can fail, so each is a check in the spike below.
+A throwaway workflow on a branch (`spike/guix-runner`, not for merge) probed each assumption on a real GitHub-hosted runner and then ran the real sandbox tests there: run https://github.com/metadatastician/hvn-dehallucinator/actions/runs/47835742087. The runner was `ubuntu-24.04` image `20261129.29.1` (Ubuntu 24.04.5, kernel 7.0.0-1020-azure), user `runner` (uid 1001).
 
-[cols="2,3,3",options="header"]
+[cols="2,2,3",options="header"]
 |===
-| Assumption | Why it might be false | Spike check
-| Unprivileged user namespaces work for `guix shell --container` on `ubuntu-24.04`.
-| Ubuntu 24.04 can restrict unprivileged user namespaces through AppArmor (the sysctl `kernel.apparmor_restrict_unprivileged_userns`). I know this from upstream Ubuntu behaviour, not from a runner here.
-| The spike first runs `unshare -Urmpf true` as the runner user and records the result. If it fails, the job sets the sysctl to 0 with `sudo` (the runner is ephemeral, so this affects only that job) and records that it did.
-| `systemctl start guix-daemon` works, or a manual start does.
-| The package installs a systemd unit; whether the runner image runs it, and whether `--disable-chroot` is needed, is untested. (No build happens with substitutes only, so it probably is not.)
-| The spike tries the unit first, then the manual start, and prints which one worked.
-| Substitute servers are reachable from a runner and their keys authorise.
-| Reachable from this container; a runner's network policy may differ, and the servers can have outages.
-| The spike downloads the `bash`+`coreutils` profile and the Rust profile and times both. An outage must fail the job as an infrastructure error, never as a pass or a skip.
+| Assumption | Result on the runner | What follows
+| Unprivileged user namespaces work for `guix shell --container`.
+| *FALSE as shipped.* `kernel.apparmor_restrict_unprivileged_userns` was `1` and `unshare -Urmpf true` failed (`write failed /proc/self/uid_map: Operation not permitted`). The first container attempt failed. After `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0` the container ran in about 1 s (uid 1001 inside, loopback only).
+| The sysctl step is *required*, not a fallback. The job must print that it relaxed it (it affects only that ephemeral VM). A runner image that changes this default again is a standing risk, so the step is checked, not assumed.
+| `systemctl start guix-daemon` works.
+| *Not needed.* After `apt-get install guix` the systemd unit was already `active` and the daemon was usable by the runner user. The manual start in the sketch below is unnecessary on this image.
+| Drop the manual start. Keep the check that the daemon answers, and fail loudly if it does not.
+| Substitute servers reachable and keys authorise.
+| *Yes.* Both `ci.guix.gnu.org` and `bordeaux.guix.gnu.org` answered 200 and both keys authorised with `sudo guix archive --authorize`.
+| Needed once per job. An outage must still be reported as an infrastructure failure, not a pass.
 | The runner user has `sudo` and can install packages.
-| Believed true of GitHub-hosted runners; not checked.
-| The existing proof jobs already use `sudo apt-get install`, so the spike reuses that pattern.
+| *Yes* (`sudo -n true` succeeded; `apt-get install guix shellcheck` took 65 s).
+| The install is the largest fixed cost after the tests.
 | The Guix store is reproducible across runs.
-| `guix shell` uses the package set frozen inside the installed Guix 1.4.0 (no `guix pull`), so the Rust version is `1.60.0` every run. That follows from how `guix` works, but it is untested across two runs.
-| The spike runs twice and compares `rustc --version` and the profile hash.
+| *Yes, across machines.* The Rust profile (`rust`, `rust:cargo`, `gcc-toolchain`, `grep`, `gawk`, `bash`, `coreutils`) is `/gnu/store/3hg11bjq14yqdns7af8svlla77n9lhg5-profile` on the runner and on a separate cloud container; the base profile (`bash`, `coreutils`) is `/gnu/store/3qz6l29b36mjb6kmfa7smvz66dhaar6i-profile` on both. Rust is `1.60.0` on both. Installed Guix is `1.4.0-6build1`, `/usr/bin/guix` SHA-256 `43001da6c715dfe7cf3674526a814b0992097b27812d775b02915188a8812bca`.
+| The version pin and the binary SHA-256 can be asserted in `scripts/assert-toolchain.sh` like the other tools. Two machines agreeing is stronger evidence than two runs on one, but it is still two machines, not a series of runs.
 |===
+
+Results of the tests on the runner, with the sysctl relaxed:
+
+* `tests/sandbox_test.sh`: 38 pass, 0 fail (the 29 containment attempts and the nine weakened wrappers), 200 s.
+* `tests/sandbox_claim_test.sh`: 9 pass, 0 fail, 8 s (the Rust profile was already in the store from the previous step).
+* Whole job: 5 min 29 s, including the 65 s install and the 37 s first Rust profile (store 1.2 GB).
+* The runner has its own preinstalled `cargo` (`1.100.1`), unlike the Guix one (`1.60.0`). The end-to-end test's outside-the-sandbox control leg could use either; this plan keeps it inside Guix so one toolchain is pinned.
+
+What this does NOT show: one run on one image, on one day. Nothing here measures flakiness, a substitute-server outage, or a later runner image that changes the AppArmor default. Phase 2 below requires five consecutive green runs for that reason.
 
 == The job
 
@@ -64,10 +73,14 @@ jobs:
           sudo apt-get update -q
           sudo apt-get install -y -q --no-install-recommends guix shellcheck
           bash scripts/assert-toolchain.sh guix             # exact dpkg version + binary SHA-256
-      - name: Allow user namespaces if the runner restricts them
-        run: ...                                            # recorded, only if the check fails first
-      - name: Start the daemon and authorise substitutes
-        run: ...
+      - name: Allow user namespaces (REQUIRED on this image: the AppArmor default is 1)
+        run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          echo "relaxed kernel.apparmor_restrict_unprivileged_userns for this ephemeral job"
+      - name: Authorise substitutes and check the daemon answers   # the systemd unit is already active after the install
+        run: |
+          for h in ci.guix.gnu.org bordeaux.guix.gnu.org; do sudo guix archive --authorize < /usr/share/guix/$h.pub; done
+          guix build --version >/dev/null   # fail loudly if it does not answer
       - name: Containment tests and weakened-wrapper controls
         run: bash tests/sandbox_test.sh
       - name: Claim verifier through the sandbox
@@ -110,7 +123,7 @@ Recommendation: *1 now, 2 after*. Spike and prove it in this repo, then lift the
 
 == Phases
 
-. *Spike* (a throwaway branch and a run, not a PR to merge): run the five checks in the assumptions table on a real `ubuntu-24.04` runner and record the results here. Acceptance: all five answered with output, not assumed.
+. *Spike*: DONE once (run 47835742087, results above): all five assumptions answered with output. Not repeated; one run is not a flakiness measurement.
 . *Advisory job in this repo* (option 1): `assert-toolchain.sh guix`, the job above, the lock regenerated, no required context. Acceptance: green on at least five consecutive runs, and a deliberately weakened wrapper (one of the nine mutants, committed on a scratch branch) turns it red.
 . *Make it required*: add the context to the ruleset and the thin job. Owner-only.
 . *Lift into the suite* (option 2), then point this repo's caller at it. Owner-only for the suite repository.
@@ -128,7 +141,7 @@ Not owner-only, but needed in phase 2: regenerating `actions.lock` with `gh acti
 == Risks
 
 * A substitute-server outage turns the job red for a reason unrelated to the change. It must be reported as an infrastructure failure, distinct from a sandbox failure, and retried once, not skipped.
-* The sysctl change, if needed, relaxes a kernel setting on the runner. The runner is an ephemeral VM, but the plan records it in the job output so it is never silent.
+* The sysctl change (needed on the tested image) relaxes a kernel setting on the runner. The runner is an ephemeral VM, but the plan records it in the job output so it is never silent.
 * Guix 1.4.0's Rust is 1.60.0. A crate needing a newer toolchain does not build inside the sandbox, so a claim about such a crate reads "no count", never a false pass.
 * The sandbox bounds the process count only through the wall-clock timeout (a PID namespace; no cgroup).
 
