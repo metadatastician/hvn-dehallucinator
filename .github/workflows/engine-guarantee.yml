@@ -30,7 +30,7 @@ permissions:
 jobs:
   guarantee:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -60,3 +60,17 @@ jobs:
         run: |
           cargo --version
           bash tests/claim_test.sh
+      # ADR 0004 decision 5: target-executing verifiers run only in a sandbox.
+      # bubblewrap is the default backend (owner ruling 2026-12-07). Ubuntu
+      # 24.04 restricts unprivileged user namespaces through AppArmor, which
+      # bubblewrap needs, so the runner lifts that restriction for this job.
+      - name: Verifier sandbox (bubblewrap backend)
+        run: |
+          sudo apt-get install -y -q --no-install-recommends bubblewrap
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+          bwrap --version
+          HVN_SANDBOX="$PWD/engine/sandbox/run-bwrap.sh" bash tests/sandbox_test.sh
+          bash tests/sandbox_engine_test.sh
+          HVN_SANDBOX="$PWD/engine/sandbox/run-bwrap.sh" bash tests/sandbox_claim_test.sh

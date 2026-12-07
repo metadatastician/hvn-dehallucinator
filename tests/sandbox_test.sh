@@ -2,21 +2,35 @@
 # SPDX-License-Identifier: MPL-2.0
 # SPDX-FileCopyrightText: 2026 Jonathan D.A. Jewell
 #
-# sandbox_test.sh -- engine/sandbox/run-sandboxed.sh holds the sandbox
-# requirement of docs/decisions/0004-verifier-bound-at-baseline.adoc. Every
-# check below is an ATTEMPT to break out, run as a verifier INSIDE the real
-# Guix container, with a positive control so that a broken sandbox cannot pass
-# by silence. It needs `guix` and a running guix-daemon (with the substitute
-# keys authorised) and FAILS loudly without them: a check that cannot fail is
-# not a check, so there is no skip.
+# sandbox_test.sh -- a sandbox backend holds the sandbox requirement of
+# docs/decisions/0004-verifier-bound-at-baseline.adoc. Every check below is an
+# ATTEMPT to break out, run as a verifier INSIDE the real sandbox, with a
+# positive control so that a broken sandbox cannot pass by silence. A check
+# that cannot fail is not a check, so there is no skip: a missing backend
+# FAILS the run.
 #
-#   just test-sandbox        (or: bash tests/sandbox_test.sh)
+# Two backends, one interface (HVN_SANDBOX picks the wrapper):
+#   engine/sandbox/run-bwrap.sh      bubblewrap, the default (owner ruling
+#                                    2026-12-07); needs /usr/bin/bwrap
+#   engine/sandbox/run-sandboxed.sh  GNU Guix `shell --container`; needs guix
+#                                    and a running guix-daemon
+# Each backend has its own WEAKENED copies (negative controls) below.
+#
+#   just test-sandbox        (or: HVN_SANDBOX=... bash tests/sandbox_test.sh)
 set -uo pipefail
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." || exit 1
 SANDBOX="${HVN_SANDBOX:-$PWD/engine/sandbox/run-sandboxed.sh}"
 
-command -v guix >/dev/null 2>&1 || { echo "FAIL: guix not found; the sandbox tests cannot be skipped." >&2; exit 1; }
-guix build --version >/dev/null 2>&1 || { echo "FAIL: guix is not usable (is guix-daemon running?)." >&2; exit 1; }
+BACKEND="$(basename "$SANDBOX")"; ORIG="$PWD/engine/sandbox/$BACKEND"
+case "$BACKEND" in
+  run-bwrap.sh)
+    bash "$SANDBOX" --probe || { echo "FAIL: bubblewrap cannot start a sandbox here; the sandbox tests cannot be skipped." >&2; exit 1; } ;;
+  run-sandboxed.sh)
+    command -v guix >/dev/null 2>&1 || { echo "FAIL: guix not found; the sandbox tests cannot be skipped." >&2; exit 1; }
+    guix build --version >/dev/null 2>&1 || { echo "FAIL: guix is not usable (is guix-daemon running?)." >&2; exit 1; } ;;
+  *) echo "FAIL: unknown sandbox backend '$BACKEND'" >&2; exit 1 ;;
+esac
+echo "backend: $BACKEND"
 
 WORK="$(mktemp -d)"; trap 'rm -rf "$WORK"' EXIT
 export TMPDIR="$WORK/tmp"; mkdir -p "$TMPDIR"
@@ -103,6 +117,9 @@ run "$P" -- >/dev/null; chk "the verifier's exit status is the wrapper's" "$?" "
 echo "== fails loudly, never falls back =="
 P=$(probe marker ': > '"$WORK"'/RAN-OUTSIDE; echo "1 7"')
 rm -f "$WORK/RAN-OUTSIDE"
+if [ "$BACKEND" = run-bwrap.sh ]; then
+  bash "$SANDBOX" --bwrap /nonexistent/bwrap "$TARGET" "$P" >/dev/null 2>&1; rc=$?
+else
 ( PATH="/nonexistent-bin:/usr/bin:/bin"; hash -r; command -v guix >/dev/null 2>&1 && { echo "(guix is on the bare PATH here; skipping the no-guix leg is NOT allowed)"; exit 99; }
   bash "$SANDBOX" "$TARGET" "$P" >/dev/null 2>&1 ); rc=$?
 if [ "$rc" = 99 ]; then
@@ -111,7 +128,8 @@ if [ "$rc" = 99 ]; then
 # shellcheck disable=SC2123  # narrowing PATH in a subshell is the point of this leg
   ( PATH="$WORK/nobin"; hash -r; bash "$SANDBOX" "$TARGET" "$P" >/dev/null 2>&1 ); rc=$?
 fi
-chk "with no guix it exits 2"                          "$rc" "2"
+fi
+chk "with no backend (guix, or bubblewrap) it exits 2"                          "$rc" "2"
 chk "...and the verifier did NOT run outside a container" "$([ -e "$WORK/RAN-OUTSIDE" ] && echo RAN || echo not-run)" "not-run"
 bash "$SANDBOX" --timeout abc "$TARGET" "$P" >/dev/null 2>&1; chk "a non-numeric limit is refused (exit 2)" "$?" "2"
 bash "$SANDBOX" "$WORK/no-such-dir" "$P" >/dev/null 2>&1;      chk "a missing target is refused (exit 2)"      "$?" "2"
@@ -125,9 +143,9 @@ echo "== negative controls: a WEAKENED sandbox must be caught (each mutant must 
 if [ -z "${HVN_SANDBOX_NO_MUTANTS:-}" ]; then
   mkdir -p "$WORK/mut"
   mutant() { # mutant <name> <expected failing check, a substring> <sed-expression>
-    local m="$WORK/mut/run-sandboxed.sh"
-    sed "$3" "$PWD/engine/sandbox/run-sandboxed.sh" > "$m"
-    if cmp -s "$m" "$PWD/engine/sandbox/run-sandboxed.sh"; then
+    local m="$WORK/mut/$BACKEND"
+    sed "$3" "$ORIG" > "$m"
+    if cmp -s "$m" "$ORIG"; then
       printf '  FAIL  mutant %s changed nothing (stale sed)\n' "$1"; fail=$((fail+1)); return; fi
     local log; log="$(HVN_SANDBOX="$m" HVN_SANDBOX_NO_MUTANTS=1 bash "$PWD/tests/sandbox_test.sh" 2>&1)"
     if grep -q "FAIL  .*$2" <<<"$log"; then
@@ -135,6 +153,7 @@ if [ -z "${HVN_SANDBOX_NO_MUTANTS:-}" ]; then
     else
       printf '  FAIL  NOT caught: %s (expected a failing check matching "%s")\n' "$1" "$2"; fail=$((fail+1)); fi
   }
+  if [ "$BACKEND" = run-sandboxed.sh ]; then
   mutant "network granted (--network)"            "no network interface" 's|guix shell --container --pure|guix shell --container --network --pure|'
   mutant "caller environment passed in (--preserve)"  "environment does not reach" 's|--pure|--pure --preserve=.|'
   mutant "symlinks dereferenced (cp -aL)"         "link" 's|cp -a "\$target/\."|cp -aL "$target/."|'
@@ -144,6 +163,18 @@ if [ -z "${HVN_SANDBOX_NO_MUTANTS:-}" ]; then
   mutant "scratch not cleaned up"                 "no scratch directory is left" "s|^trap 'rm -rf \"\$scratch\"' EXIT|:|"
   mutant "falls back to running outside"          "did NOT run outside" 's#command -v guix >/dev/null 2>&1 || die "guix not found; the sandbox cannot be skipped"#command -v guix >/dev/null 2>\&1 || { bash "$script" "$target"; exit $?; }#'
   mutant "no wall-clock timeout"                  "never ends is stopped" 's|^timeout --kill-after=5 "\$timeout_s" \\|env \\|'
+  else
+  mutant "network granted (no --unshare-all)"     "no network interface" 's|--unshare-all --unshare-user|--unshare-user --unshare-pid|'
+  mutant "caller environment passed in (no --clearenv)" "environment does not reach" 's| --clearenv||'
+  mutant "symlinks dereferenced (cp -aL)"         "link" 's|cp -a "\$target/\."|cp -aL "$target/."|'
+  mutant "target writable (--bind, not --ro-bind)" "target cannot be written" 's|--ro-bind "\$scratch/copy" /work/target|--bind "$scratch/copy" /work/target|'
+  mutant "host /tmp exposed (bound, not tmpfs)"   "state file is invisible" 's|--tmpfs /tmp )|--bind /tmp /tmp )|'
+  mutant "host /etc exposed"                      "kept the link as a link" 's|--ro-bind-try /etc/ld.so.cache /etc/ld.so.cache|--ro-bind /etc /etc|'
+  mutant "no resource limits (ulimit removed)"    "memory bound" 's|ulimit -t "\$1" -v "\$2" -f "\$3" -n 256; ||'
+  mutant "scratch not cleaned up"                 "no scratch directory is left" "s|^trap 'rm -rf \"\$scratch\"' EXIT|:|"
+  mutant "falls back to running outside"          "did NOT run outside" 's#^usable || die "bubblewrap is not an executable file at '"'"'\$bwrap'"'"'; the sandbox cannot be skipped"#usable || { bash "$script" "$target"; exit $?; }#'
+  mutant "no wall-clock timeout"                  "never ends is stopped" 's|^/usr/bin/timeout --kill-after=5 "\$timeout_s" \\|env \\|'
+  fi
 fi
 
 printf '\n%s\n' "PASS=$pass FAIL=$fail"

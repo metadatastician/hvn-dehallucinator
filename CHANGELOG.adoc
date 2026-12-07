@@ -8,6 +8,17 @@ https://semver.org/spec/v2.0.0.html[Semantic Versioning].
 
 === [Unreleased]
 
+==== Added
+
+* *Verifier sandbox, enforced by the engine* (ADR 0004; owner ruling
+  2026-12-07: bubblewrap). An allowlist entry flagged `sandboxed` runs only
+  inside the sandbox configured in `engine/sandbox.conf`: bubblewrap
+  (`engine/sandbox/run-bwrap.sh`, the default) or GNU Guix
+  (`engine/sandbox/run-sandboxed.sh`). Without a usable sandbox the binding is
+  refused and an update gives no count; it never falls back to the host. On
+  Ubuntu 24.04, bubblewrap needs
+  `kernel.apparmor_restrict_unprivileged_userns=0` (or an AppArmor profile).
+
 ==== Changed
 
 * *Verifier output format* (ADR 0004): a verifier called with the baseline N

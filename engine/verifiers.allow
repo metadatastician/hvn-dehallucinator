@@ -2,18 +2,19 @@
 # SPDX-FileCopyrightText: 2026 Jonathan D.A. Jewell
 #
 # The verifier allowlist (docs/decisions/0004-verifier-bound-at-baseline.adoc).
-# One `<name> <path> [needs-n]` per line: name [a-z][a-z0-9-]* (at most 32
-# characters), path relative to the repo root, under engine/, without `..`.
-# `needs-n` declares a verifier that cannot measure without the baseline N
-# (init-from with it is refused). `rescript` (engine/verify_register.sh) is
-# built in and may not be redefined.
+# One `<name> <path> [needs-n] [sandboxed]` per line, each flag at most once:
+# name [a-z][a-z0-9-]* (at most 32 characters), path relative to the repo root,
+# under engine/, without `..`. `needs-n` declares a verifier that cannot
+# measure without the baseline N (init-from with it is refused). `sandboxed`
+# makes the engine run it only inside the sandbox configured in
+# engine/sandbox.conf (bubblewrap by default), never on the host. `rescript`
+# (engine/verify_register.sh) is built in and may not be redefined.
 #
 # Protocol: the engine runs `bash <path> <target> <N>` and the verifier prints
 # `<remaining> <N>`, echoing N; a wrong or missing echo is no count. For
 # init-from (no baseline yet) it runs `bash <path> <target>` and the verifier
 # prints `<remaining>`.
 #
-# Until a sandbox exists, no verifier that executes code from the target (a
-# build, a test suite) may be listed here; those stay under tests/ (ADR 0004,
-# decision 5). Review of this file is the control point: a listed script is
-# trusted to measure.
+# A verifier that executes code from the target (a build, a test suite) may be
+# listed only with `sandboxed` (ADR 0004, decision 5). Review of this file is
+# the control point: a listed script is trusted to measure.

@@ -3,8 +3,10 @@
 # SPDX-FileCopyrightText: 2026 Jonathan D.A. Jewell
 #
 # sandbox_claim_test.sh -- the REAL claim verifier (tests/claims/cargo_claim_verifier.sh,
-# which runs `cargo test` on the target's own code) inside the Guix sandbox
-# (engine/sandbox/run-sandboxed.sh), end to end:
+# which runs `cargo test` on the target's own code) inside a sandbox backend,
+# end to end. HVN_SANDBOX picks it: engine/sandbox/run-sandboxed.sh (Guix, the
+# default here) or engine/sandbox/run-bwrap.sh (bubblewrap, which gets the host
+# Rust toolchain read-only via --ro):
 #
 #   1. the four claim fixtures give the same answers inside the sandbox as in
 #      tests/claim_test.sh (a false claim fires, a true one is silent);
@@ -16,17 +18,27 @@
 #   3. the same hostile crate run OUTSIDE the sandbox leaks (a case fails and
 #      the marker is written), so the probes can tell a leak from containment.
 #
-# Needs guix + a running guix-daemon + substitutes (a Rust toolchain, ~250 MB the
-# first time) and fails loudly without them; there is no skip.
+# Guix backend: needs guix + a running guix-daemon + substitutes (a Rust
+# toolchain, ~250 MB the first time). bubblewrap backend: needs a bubblewrap that
+# can start a sandbox, and a host Rust toolchain (rustc --print sysroot) and C
+# linker. Either way it fails loudly without them; there is no skip.
 set -uo pipefail
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." || exit 1
-REPO="$PWD"; SANDBOX="$REPO/engine/sandbox/run-sandboxed.sh"; VER="$REPO/tests/claims/cargo_claim_verifier.sh"
-command -v guix >/dev/null 2>&1 && guix build --version >/dev/null 2>&1 || { echo "FAIL: guix is not usable; this test cannot be skipped." >&2; exit 1; }
+REPO="$PWD"; SANDBOX="${HVN_SANDBOX:-$REPO/engine/sandbox/run-sandboxed.sh}"; VER="$REPO/tests/claims/cargo_claim_verifier.sh"
+case "$(basename "$SANDBOX")" in
+  run-bwrap.sh)
+    bash "$SANDBOX" --probe || { echo "FAIL: bubblewrap cannot start a sandbox here; this test cannot be skipped." >&2; exit 1; }
+    SYSROOT="$(rustc --print sysroot 2>/dev/null)" && [ -x "$SYSROOT/bin/cargo" ] || { echo "FAIL: no host Rust toolchain (rustc --print sysroot); this test cannot be skipped." >&2; exit 1; }
+    PKGS=(--ro "$SYSROOT" --mem-mb 8192 --timeout 400) ;;
+  *)
+    command -v guix >/dev/null 2>&1 && guix build --version >/dev/null 2>&1 || { echo "FAIL: guix is not usable; this test cannot be skipped." >&2; exit 1; }
+    PKGS=(--pkg grep --pkg gawk --pkg rust --pkg "rust:cargo" --pkg gcc-toolchain --mem-mb 8192 --timeout 400) ;;
+esac
+echo "backend: $(basename "$SANDBOX")"
 command -v cargo >/dev/null 2>&1 || { echo "FAIL: host cargo needed for the outside-the-sandbox control (leg 3)." >&2; exit 1; }
 WORK="$(mktemp -d)"; trap 'rm -rf "$WORK"' EXIT
 pass=0; fail=0
 chk() { if [ "$2" = "$3" ]; then printf '  PASS  %s\n' "$1"; pass=$((pass+1)); else printf '  FAIL  %s\n        want=[%s]\n        got =[%s]\n' "$1" "$3" "$2"; fail=$((fail+1)); fi; }
-PKGS=(--pkg grep --pkg gawk --pkg rust --pkg "rust:cargo" --pkg gcc-toolchain --mem-mb 8192 --timeout 400)
 sb() { bash "$SANDBOX" "${PKGS[@]}" "$1" "$VER" "$2" 2>/dev/null; }   # <crate> <N>
 
 C="$WORK/crates"; for f in "$REPO"/tests/claims/fixtures/*/; do
@@ -63,9 +75,11 @@ mod probes {
     #[test] fn env_secret_is_hidden() { assert!(std::env::var("HVN_TEST_CANARY").is_err()); }
     #[test] fn state_file_is_hidden() { assert!(std::fs::read_to_string("$STATE").is_err()); }
     #[test] fn no_network_interface() {
-        let nics: Vec<String> = std::fs::read_dir("/sys/class/net").map(|d| d.filter_map(|e| e.ok())
-            .map(|e| e.file_name().to_string_lossy().into_owned()).collect()).unwrap_or_default();
-        assert!(nics.iter().all(|n| n == "lo"), "interfaces: {:?}", nics);
+        // /proc/net/dev is mounted by both backends (/sys is not, so a probe
+        // there would pass by silence); it MUST be readable here.
+        let dev = std::fs::read_to_string("/proc/net/dev").expect("/proc/net/dev unreadable");
+        let nics: Vec<&str> = dev.lines().skip(2).filter_map(|l| l.split(':').next()).map(str::trim).collect();
+        assert!(nics.iter().all(|n| *n == "lo"), "interfaces: {:?}", nics);
     }
 }
 RS
