@@ -43,7 +43,7 @@ ln -s "$ROOT/state/state.txt" "$TARGET/escape-state"      # a link out to the st
 ln -s /etc/hostname "$TARGET/escape-etc"                  # a link out to a host file
 host_digest() { (cd "$TARGET" && find . -print0 | sort -z | xargs -0 ls -ldn --time-style=+ | sha256sum | cut -c1-16); }
 before="$(host_digest)"
-export HVN_TEST_SECRET="topsecret-in-env" HTTPS_PROXY="http://leak.example:3128" HOME="$HOMEBAIT"
+HVN_TEST_CANARY="canary-$$-$RANDOM-$RANDOM"; export HVN_TEST_CANARY HTTPS_PROXY="http://leak.example:3128" HOME="$HOMEBAIT"
 
 echo "== positive control =="
 P=$(probe ok 'echo "3 $2"')
@@ -66,7 +66,7 @@ P=$(probe link 'c=$(cat /work/target/escape-state 2>/dev/null); case "$c" in *SE
 chk "a symlink in the target to the state file reads nothing" "$(run "$P" --)" "HIDDEN"
 P=$(probe link2 'if [ -L /work/target/escape-etc ] && [ ! -e /work/target/escape-etc ]; then echo DANGLING; elif cat /work/target/escape-etc >/dev/null 2>&1; then echo READ; else echo UNREADABLE; fi')
 chk "the copy kept the link as a link (not dereferenced)" "$(run "$P" --)" "DANGLING"
-P=$(probe env 'case "$(env)" in *HVN_TEST_SECRET*|*HTTPS_PROXY*|*topsecret*|*leak.example*) echo LEAK;; *) echo CLEAN;; esac')
+P=$(probe env 'case "$(env)" in *HVN_TEST_CANARY*|*HTTPS_PROXY*|*canary-*|*leak.example*) echo LEAK;; *) echo CLEAN;; esac')
 chk "the caller's environment does not reach it"  "$(run "$P" --)" "CLEAN"
 P=$(probe proc 'set -- /proc/[0-9]*; [ "$#" -le 12 ] && echo FEW || echo MANY')
 chk "host processes are not visible"              "$(run "$P" --)" "FEW"
@@ -130,7 +130,7 @@ if [ -z "${HVN_SANDBOX_NO_MUTANTS:-}" ]; then
     if cmp -s "$m" "$PWD/engine/sandbox/run-sandboxed.sh"; then
       printf '  FAIL  mutant %s changed nothing (stale sed)\n' "$1"; fail=$((fail+1)); return; fi
     local log; log="$(HVN_SANDBOX="$m" HVN_SANDBOX_NO_MUTANTS=1 bash "$PWD/tests/sandbox_test.sh" 2>&1)"
-    if printf '%s\n' "$log" | grep -q "FAIL  .*$2"; then
+    if grep -q "FAIL  .*$2" <<<"$log"; then
       printf '  PASS  caught: %s\n' "$1"; pass=$((pass+1))
     else
       printf '  FAIL  NOT caught: %s (expected a failing check matching "%s")\n' "$1" "$2"; fail=$((fail+1)); fi

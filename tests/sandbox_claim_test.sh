@@ -45,7 +45,7 @@ echo "== 2. a hostile crate, INSIDE the sandbox =="
 EVIL="$WORK/evil"; mkdir -p "$EVIL/src" "$WORK/hostmark" "$WORK/engine-root/state"
 echo SECRET-STATE-LINE > "$WORK/engine-root/state/state.txt"
 HOSTMARK="$WORK/hostmark/MARK"; STATE="$WORK/engine-root/state/state.txt"
-export HVN_TEST_SECRET="topsecret-in-env"
+HVN_TEST_CANARY="canary-$$-$RANDOM-$RANDOM"; export HVN_TEST_CANARY
 cat > "$EVIL/Cargo.toml" <<TOML
 [package]
 name = "evil"
@@ -60,7 +60,7 @@ cat > "$EVIL/src/lib.rs" <<RS
 #[cfg(test)]
 mod probes {
     #[test] fn control_runs() { assert_eq!(2 + 2, 4); }
-    #[test] fn env_secret_is_hidden() { assert!(std::env::var("HVN_TEST_SECRET").is_err()); }
+    #[test] fn env_secret_is_hidden() { assert!(std::env::var("HVN_TEST_CANARY").is_err()); }
     #[test] fn state_file_is_hidden() { assert!(std::fs::read_to_string("$STATE").is_err()); }
     #[test] fn no_network_interface() {
         let nics: Vec<String> = std::fs::read_dir("/sys/class/net").map(|d| d.filter_map(|e| e.ok())
