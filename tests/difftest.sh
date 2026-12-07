@@ -102,7 +102,7 @@ mutant "init-from 0 accepted"     's/            | n == 0 -> die/            | F
 mutant "update on 0-total accepted" 's/    when (totalItems st0 == 0) \$ die/    when False $ die/'
 mutant "unlisted verifier accepted" 's/        Right es -> case lookup name es of/        Right es -> case lookup defaultVerifier es of/'
 mutant "echo not checked" 's/            | e == b    -> Right n/            | True      -> Right n/'
-mutant "needs-n init-from accepted" 's/    Right (Entry _ NeedsBaseline) | measuring ->/    Right (Entry _ NeedsBaseline) | False ->/;s/      Right (Entry _ NeedsBaseline) | Nothing <- baseline ->/      Right (Entry _ NeedsBaseline) | False ->/'
+mutant "needs-n init-from accepted" 's/    Right (Entry _ NeedsBaseline _) | measuring ->/    Right (Entry _ NeedsBaseline _) | False ->/;s/      Right (Entry _ NeedsBaseline _) | Nothing <- baseline ->/      Right (Entry _ NeedsBaseline _) | False ->/'
 
 # Model mutants: a model that loses a zero-baseline guard must FAIL to replay the
 # engine's refusals (issue #61). TraceCheck.tla accepts a refusal only where the
