@@ -1,0 +1,109 @@
+# SPDX-License-Identifier: MPL-2.0
+# SPDX-FileCopyrightText: 2026 Jonathan D.A. Jewell
+#
+# THROWAWAY SPIKE. Not for merge. It answers the five runner assumptions in
+# docs/proposals/CI-GUIX-SANDBOX.adoc on a real ubuntu-24.04 GitHub-hosted
+# runner, then runs the real sandbox tests there. Every probe is allowed to fail
+# without stopping the next one, and prints `SPIKE:` lines so one run records
+# everything. It triggers only on pushes to its own branch.
+name: Spike Guix runner
+on:
+  push:
+    branches: [spike/guix-runner]
+permissions:
+  contents: read
+jobs:
+  spike:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash {0}   # no -e / pipefail: every probe must reach its SPIKE: line
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: "Probe 1: runner facts, sudo, user namespaces (before any change)"
+        continue-on-error: true
+        run: |
+          echo "SPIKE: image=$(grep PRETTY_NAME /etc/os-release | cut -d= -f2)"
+          echo "SPIKE: kernel=$(uname -r) user=$(id -un) uid=$(id -u)"
+          echo "SPIKE: ImageVersion=${ImageVersion:-unset} ImageOS=${ImageOS:-unset}"
+          if sudo -n true 2>/dev/null; then echo "SPIKE: sudo=yes"; else echo "SPIKE: sudo=NO"; fi
+          echo "SPIKE: apparmor_restrict_unprivileged_userns=$(sysctl -n kernel.apparmor_restrict_unprivileged_userns 2>&1)"
+          echo "SPIKE: max_user_namespaces=$(sysctl -n user.max_user_namespaces 2>&1)"
+          if unshare -Urmpf true 2>/tmp/unshare.err; then echo "SPIKE: userns_before=ok"; else echo "SPIKE: userns_before=FAIL: $(cat /tmp/unshare.err)"; fi
+      - name: "Probe 2: install Guix from the Ubuntu archive"
+        continue-on-error: true
+        run: |
+          t0=$SECONDS
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends guix shellcheck
+          echo "SPIKE: apt_install_seconds=$((SECONDS - t0))"
+          echo "SPIKE: guix_pkg=$(dpkg-query -W -f='${Version}' guix 2>&1)"
+          echo "SPIKE: guix_version=$(guix --version 2>&1 | head -1)"
+          echo "SPIKE: guix_bin_sha256=$(sha256sum /usr/bin/guix | cut -d' ' -f1)"
+      - name: "Probe 3: the daemon (systemd unit, then a manual start)"
+        continue-on-error: true
+        run: |
+          echo "SPIKE: systemd_pid1=$(ps -p 1 -o comm= 2>&1)"
+          echo "SPIKE: daemon_active_after_install=$(systemctl is-active guix-daemon 2>&1)"
+          if ! systemctl is-active --quiet guix-daemon; then
+            sudo systemctl start guix-daemon 2>&1 | tail -3
+            echo "SPIKE: daemon_active_after_systemctl_start=$(systemctl is-active guix-daemon 2>&1)"
+          fi
+          if ! systemctl is-active --quiet guix-daemon; then
+            echo "SPIKE: trying a manual start"
+            sudo sh -c 'nohup guix-daemon --build-users-group=_guixbuild > /tmp/guixd.log 2>&1 &'
+            sleep 5; pgrep -a guix-daemon | head -2; tail -3 /tmp/guixd.log
+          fi
+          ls -l /var/guix/daemon-socket/ 2>&1 | head -3
+          if guix build --version >/dev/null 2>&1; then echo "SPIKE: daemon_usable_by_runner_user=yes"; else echo "SPIKE: daemon_usable_by_runner_user=NO"; fi
+      - name: "Probe 4: substitute servers and keys"
+        continue-on-error: true
+        run: |
+          for h in ci.guix.gnu.org bordeaux.guix.gnu.org; do
+            echo "SPIKE: substitute_$h=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 20 https://$h/nix-cache-info 2>&1 | tail -1)"
+            sudo guix archive --authorize < /usr/share/guix/$h.pub && echo "SPIKE: key_authorised_$h=yes" || echo "SPIKE: key_authorised_$h=NO"
+          done
+      - name: "Probe 5: first container, as the runner user (relax userns only if it fails)"
+        continue-on-error: true
+        run: |
+          try() { guix shell --container bash coreutils -- bash -c 'echo in-container uid=$(id -u); tail -n +3 /proc/net/dev | wc -l' 2>&1 | tail -3; }
+          t0=$SECONDS; out="$(try)"; rc=$?
+          echo "$out"
+          if echo "$out" | grep -q "in-container"; then
+            echo "SPIKE: container_first_try=ok seconds=$((SECONDS - t0)) (no sysctl change)"
+          else
+            echo "SPIKE: container_first_try=FAIL"
+            echo "SPIKE: relaxing kernel.apparmor_restrict_unprivileged_userns=0 (job-local, ephemeral VM)"
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+            t0=$SECONDS; out="$(try)"; echo "$out"
+            if echo "$out" | grep -q "in-container"; then echo "SPIKE: container_after_sysctl=ok seconds=$((SECONDS - t0))"; else echo "SPIKE: container_after_sysctl=FAIL"; fi
+          fi
+      - name: "Probe 6: Rust profile, timing, versions, profile store path"
+        continue-on-error: true
+        run: |
+          t0=$SECONDS
+          guix shell --container --pure rust "rust:cargo" gcc-toolchain grep gawk bash coreutils -- bash -c 'cargo --version; rustc --version' 2>&1 | grep -E "^(cargo|rustc) "
+          echo "SPIKE: rust_profile_seconds=$((SECONDS - t0))"
+          guix shell --root="$RUNNER_TEMP/rust-profile" rust "rust:cargo" gcc-toolchain grep gawk bash coreutils -- true >/dev/null 2>&1
+          echo "SPIKE: rust_profile_store_path=$(readlink -f "$RUNNER_TEMP/rust-profile")"
+          guix shell --root="$RUNNER_TEMP/base-profile" bash coreutils -- true >/dev/null 2>&1
+          echo "SPIKE: base_profile_store_path=$(readlink -f "$RUNNER_TEMP/base-profile")"
+          echo "SPIKE: store_size=$(du -sh /gnu/store 2>/dev/null | cut -f1)"
+      - name: "Probe 7: the containment tests and the nine weakened wrappers"
+        continue-on-error: true
+        run: |
+          t0=$SECONDS
+          bash tests/sandbox_test.sh 2>&1 | tee "$RUNNER_TEMP/sandbox_test.log" | grep -E "FAIL|NOT caught|PASS=|FAIL:"
+          echo "SPIKE: sandbox_test_exit=${PIPESTATUS[0]} seconds=$((SECONDS - t0))"
+      - name: "Probe 8: the real claim verifier through the sandbox"
+        continue-on-error: true
+        run: |
+          t0=$SECONDS
+          guix shell grep gawk rust "rust:cargo" gcc-toolchain -- bash tests/sandbox_claim_test.sh 2>&1 | tr '\r' '\n' | grep -E "PASS|FAIL|want|got"
+          echo "SPIKE: sandbox_claim_test_exit=${PIPESTATUS[0]} seconds=$((SECONDS - t0))"
+      - name: "Probe 9: the runner's own preinstalled cargo (for the plan's open question)"
+        continue-on-error: true
+        run: |
+          echo "SPIKE: host_cargo=$(command -v cargo) $(cargo --version 2>&1)"
