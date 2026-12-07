@@ -1,0 +1,141 @@
+// SPDX-License-Identifier: CC-BY-SA-4.0
+// SPDX-FileCopyrightText: 2026 Jonathan D.A. Jewell
+= Running the Guix sandbox tests in CI: a plan
+:revdate: 2026-12-07
+:toc:
+:toclevels: 2
+
+[horizontal]
+Status:: DRAFT plan. Nothing here is wired and no workflow is added by this document. It depends on PR #73 (`engine/sandbox/run-sandboxed.sh`, `tests/sandbox_test.sh`, `tests/sandbox_claim_test.sh`, `just test-sandbox`), which was a draft when this was written.
+Why:: The sandbox is the control that lets a verifier run the target's code (ADR 0004, decision 5). Until CI runs its tests, a regression in it is invisible: the nine weakened-wrapper controls and the hostile-crate test only guard the sandbox if something runs them on every change.
+Decides:: What to build, in what order, and which steps are the owner's. The owner ruled the Guix container the estate-wide verifier sandbox, with PR #73 as the reference implementation (hub note, 2026-12-07).
+
+== What was measured, and on what
+
+Everything in this section was run in one cloud container (Ubuntu 24.04, root and the unprivileged `nobody`), not on a GitHub-hosted runner.
+
+* `apt-get install guix` gives Guix 1.4.0 (`1.4.0-6build1` in the noble archive). The package ships the daemon, the build users and the substitute signing keys (`/usr/share/guix/*.pub`).
+* The daemon was started by hand (`guix-daemon --build-users-group=_guixbuild --disable-chroot`). The two substitute servers (`ci.guix.gnu.org`, `bordeaux.guix.gnu.org`) answered, and their keys were authorised with `guix archive --authorize`.
+* A first container with `bash` and `coreutils` ran in about 15 s. The Rust profile (`rust` 1.60.0, `rust:cargo`, `gcc-toolchain`, `grep`, `gawk`) fetched about 250 MB of substitutes and was usable in about 34 s.
+* `tests/sandbox_test.sh`: 38 pass, 0 fail (29 containment attempts, plus nine weakened wrappers that must each fail their own check). The 29 take about 20 s; each weakened wrapper re-runs them, so the whole file is a few minutes.
+* `tests/sandbox_claim_test.sh`: 9 pass, 0 fail.
+* Both files were also run as `nobody` (uid 65534): the same 38 and 9.
+
+== What is NOT known: assumptions about a GitHub-hosted runner
+
+None of these has been tested. Each one is a place the plan can fail, so each is a check in the spike below.
+
+[cols="2,3,3",options="header"]
+|===
+| Assumption | Why it might be false | Spike check
+| Unprivileged user namespaces work for `guix shell --container` on `ubuntu-24.04`.
+| Ubuntu 24.04 can restrict unprivileged user namespaces through AppArmor (the sysctl `kernel.apparmor_restrict_unprivileged_userns`). I know this from upstream Ubuntu behaviour, not from a runner here.
+| The spike first runs `unshare -Urmpf true` as the runner user and records the result. If it fails, the job sets the sysctl to 0 with `sudo` (the runner is ephemeral, so this affects only that job) and records that it did.
+| `systemctl start guix-daemon` works, or a manual start does.
+| The package installs a systemd unit; whether the runner image runs it, and whether `--disable-chroot` is needed, is untested. (No build happens with substitutes only, so it probably is not.)
+| The spike tries the unit first, then the manual start, and prints which one worked.
+| Substitute servers are reachable from a runner and their keys authorise.
+| Reachable from this container; a runner's network policy may differ, and the servers can have outages.
+| The spike downloads the `bash`+`coreutils` profile and the Rust profile and times both. An outage must fail the job as an infrastructure error, never as a pass or a skip.
+| The runner user has `sudo` and can install packages.
+| Believed true of GitHub-hosted runners; not checked.
+| The existing proof jobs already use `sudo apt-get install`, so the spike reuses that pattern.
+| The Guix store is reproducible across runs.
+| `guix shell` uses the package set frozen inside the installed Guix 1.4.0 (no `guix pull`), so the Rust version is `1.60.0` every run. That follows from how `guix` works, but it is untested across two runs.
+| The spike runs twice and compares `rustc --version` and the profile hash.
+|===
+
+== The job
+
+The shape follows the existing estate pattern in this repo: a thin caller, an apt-installed tool whose version is asserted, planted controls, and one required context.
+
+[source,yaml]
+----
+# NOT wired. Sketch only: names and steps for review, not a workflow to merge.
+jobs:
+  sandbox:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions: { contents: read }
+    steps:
+      - uses: actions/checkout@<the repo's pinned SHA>
+      - name: Install Guix and assert the pinned build      # new tool in scripts/assert-toolchain.sh
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends guix shellcheck
+          bash scripts/assert-toolchain.sh guix             # exact dpkg version + binary SHA-256
+      - name: Allow user namespaces if the runner restricts them
+        run: ...                                            # recorded, only if the check fails first
+      - name: Start the daemon and authorise substitutes
+        run: ...
+      - name: Containment tests and weakened-wrapper controls
+        run: bash tests/sandbox_test.sh
+      - name: Claim verifier through the sandbox
+        run: bash tests/sandbox_claim_test.sh               # needs host cargo for its control leg: see below
+----
+
+Points that need a decision rather than a guess:
+
+* *The end-to-end test needs a host `cargo`* for its outside-the-sandbox control leg. On a runner the Rust toolchain is preinstalled, but its version and path are not pinned here. Either run that leg through a Guix-provided `cargo`, as the `nobody` run did, or pin the runner's. The plan picks the first: it keeps the control inside the same pinned toolchain.
+* *Cost.* The first run downloads about 250 MB for the Rust profile. Caching `/gnu/store` between runs is possible but risky: the store has a database next to it, and restoring half of it corrupts the next run. The plan does not cache in phase 1; it measures the cost first.
+* *Pinning.* The sandbox's guarantees come from `guix` and `bash`/`coreutils` behaviour. `scripts/assert-toolchain.sh` already asserts exact package versions and a binary SHA-256 for the other tools; `guix` is added the same way, as a reviewed change.
+
+== Required check and path filters
+
+* The ruleset (`.github/rulesets/default-branch-checks.json`) lists required contexts, and `scripts/check-ruleset-contexts.sh` requires each to match a real job name. A new required context therefore needs the job to exist first and the ruleset edit second, which is the owner's.
+* A workflow-level `paths:` filter must not be used on a required check: a workflow that never starts reports nothing, and the merge is blocked forever. The suite's rule applies: *a skipped job is void, not green*.
+* So the job always starts. A cheap first step decides from the diff whether the sandbox files changed (`engine/sandbox/`, `tests/sandbox_*`, `tests/claims/`, the lock for this workflow), runs the heavy steps only then, and otherwise reports an explicit "not applicable" success. That decision is itself testable and gets a negative control.
+* Phase 1 runs the job as *advisory* (not required) so its failure rate on real runners is seen before it can block anyone.
+
+== Where to put it (rated)
+
+[cols="2,3,3",options="header"]
+|===
+| Option | Elegance and correctness | Dependability, security and cost
+| *1. A workflow in this repo (`.github/workflows/sandbox-gate.yml`)*, then extract.
+| Fastest to a real answer; this repo is the reference implementation. Not estate-reusable until extracted.
+| Smallest surface. Needs `actions.lock` regenerated with `gh actions-lock` (it only uses `actions/checkout`, already pinned), and a thin required job when it becomes required.
+| *2. A reusable `sandbox-gate.yml` in the estate suite* (`hyperpolymath/proven-cicd-and-workflows`), with this repo a thin caller.
+| *Most elegant*: it matches how `agda-gate.yml`, `rocq-gate.yml`, `lean-axioms-gate.yml` and `tla-gate.yml` already work, and the owner ruled the sandbox estate-wide. Every repo that lists a target-running verifier would call the same gate.
+| Reviewed once, pinned by full SHA per caller. But it is an edit to another repository, which is the owner's, and it should come after the spike has settled the unknowns above.
+| *3. A prebuilt container image with Guix preinstalled* (alternative path).
+| Different angle: pay the install and download cost once. Faster jobs.
+| A new image is a new supply-chain artefact to build, sign and keep patched, and it hides the substitute-server dependency rather than removing it. Heavier than the problem.
+| *4. Scheduled (nightly) instead of per pull request.*
+| A partial measure, not a design.
+| Cheap, but a regression is found a day late and after merge. Reasonable as a stop-gap only if the per-PR cost proves too high.
+|===
+
+Recommendation: *1 now, 2 after*. Spike and prove it in this repo, then lift the proven job into the suite. That order answers the unknowns on one real runner before an estate-wide gate depends on them.
+
+== Phases
+
+. *Spike* (a throwaway branch and a run, not a PR to merge): run the five checks in the assumptions table on a real `ubuntu-24.04` runner and record the results here. Acceptance: all five answered with output, not assumed.
+. *Advisory job in this repo* (option 1): `assert-toolchain.sh guix`, the job above, the lock regenerated, no required context. Acceptance: green on at least five consecutive runs, and a deliberately weakened wrapper (one of the nine mutants, committed on a scratch branch) turns it red.
+. *Make it required*: add the context to the ruleset and the thin job. Owner-only.
+. *Lift into the suite* (option 2), then point this repo's caller at it. Owner-only for the suite repository.
+. *List the first target-running verifier* on `engine/verifiers.allow`, with its own claim test. Owner-only, and a separate decision (ADR 0004).
+
+== Owner-only steps
+
+* Edit `.github/rulesets/default-branch-checks.json` and the repository ruleset to require the new context (phase 3).
+* Accept ADR 0004 (still "Proposed").
+* Merge anything into `hyperpolymath/proven-cicd-and-workflows` or `metadatastician/standards` (phase 4).
+* List a verifier on `engine/verifiers.allow` (phase 5).
+
+Not owner-only, but needed in phase 2: regenerating `actions.lock` with `gh actions-lock` (the file is machine-generated; `scripts/check-lock-sync.sh` fails when it and the workflow YAML disagree, in either direction, and requires the lock to be transitively closed). The tool was not available in the session that wrote this plan, so that step is unverified.
+
+== Risks
+
+* A substitute-server outage turns the job red for a reason unrelated to the change. It must be reported as an infrastructure failure, distinct from a sandbox failure, and retried once, not skipped.
+* The sysctl change, if needed, relaxes a kernel setting on the runner. The runner is an ephemeral VM, but the plan records it in the job output so it is never silent.
+* Guix 1.4.0's Rust is 1.60.0. A crate needing a newer toolchain does not build inside the sandbox, so a claim about such a crate reads "no count", never a false pass.
+* The sandbox bounds the process count only through the wall-clock timeout (a PID namespace; no cgroup).
+
+== Beyond this repository
+
+Worth keeping on the estate list:
+
+* a suite-level `sandbox-gate.yml` (option 2) and the standards entry that records the pattern, both owner edits;
+* whether other repositories with target-running claims (idris2x is one) need the same gate;
+* whether `scripts/assert-toolchain.sh` should become a shared tool rather than a per-repo copy.
