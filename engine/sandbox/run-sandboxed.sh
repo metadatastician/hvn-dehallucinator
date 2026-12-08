@@ -10,6 +10,9 @@
 #   run-sandboxed.sh [--pkg <guix-package>]... [--timeout <s>] [--cpu <s>]
 #                    [--mem-mb <n>] [--fsize-mb <n>] [--max-out <bytes>]
 #                    <target> <verifier-script> [<arg>...]
+#   run-sandboxed.sh --probe [options]   checks only that a container can
+#                    start here (exit 0), or not (exit 2); the engine probes
+#                    before binding a `sandboxed` verifier (ADR 0004)
 #
 # The verifier script is run as `bash /run/verifier.sh /work/target <arg>...`
 # inside the container. Only the first line of its stdout comes back, at most
@@ -42,10 +45,11 @@ set -uo pipefail
 
 die() { echo "run-sandboxed: $*" >&2; exit 2; }
 
-pkgs=(bash coreutils)
+pkgs=(bash coreutils); probe=""
 timeout_s=120; cpu_s=""; mem_mb=1024; fsize_mb=64; max_out=4096
 while [ $# -gt 0 ]; do
   case "$1" in
+    --probe)     probe=1; shift ;;
     --pkg)       [ $# -ge 2 ] || die "--pkg needs a value"; pkgs+=("$2"); shift 2 ;;
     --timeout)   [ $# -ge 2 ] || die "--timeout needs a value"; timeout_s="$2"; shift 2 ;;
     --cpu)       [ $# -ge 2 ] || die "--cpu needs a value"; cpu_s="$2"; shift 2 ;;
@@ -66,6 +70,12 @@ done
 for p in "${pkgs[@]}"; do
   [[ "$p" =~ ^[a-z0-9][a-zA-Z0-9._:+@-]*$ ]] || die "malformed package name: '$p'"
 done
+
+if [ -n "$probe" ]; then
+  command -v guix >/dev/null 2>&1 || die "guix not found; the sandbox cannot be skipped"
+  guix build --version >/dev/null 2>&1 || die "guix is not usable (is guix-daemon running?)"
+  exit 0
+fi
 
 target="${1:-}"; script="${2:-}"
 [ $# -ge 2 ] || die "usage: run-sandboxed.sh [options] <target> <verifier-script> [arg...]"
