@@ -33,7 +33,7 @@
 # CONVENTION: proofs live under verification/proofs/<prover>/ ; the MANIFEST for
 # a prover is verification/proofs/<prover>/MANIFEST, one entry per line:
 #
-#   <source-root>|<module-path-relative-to-source-root>|gated|quarantine|<note>
+#   <source-root>|<module-path-relative-to-source-root>|<status>|<note>[|<diagnostic>]
 #
 #     source-root : directory the prover is invoked from, chosen so the module's
 #                   declared name matches its path (getting this wrong is hole #2).
@@ -42,6 +42,8 @@
 #                   if one starts compiling the script fails and tells you to
 #                   promote it, so the list cannot rot into a permanent excuse.
 #
+# Idris2/Lean quarantines require a fifth field, a POSIX ERE matching the
+# compiler diagnostic. A literal | is allowed inside this final field.
 # Blank lines and lines starting with # are ignored.
 #
 # Exit: 0 = every gated module compiles AND every quarantined module still fails
@@ -93,6 +95,7 @@ check_one() {
     coq)    out="$(cd "$ROOT/$root" && coqc           "$rel" 2>&1)"; rc=$? ;;
   esac
   set -e
+  LAST_RC="$rc"
   if [ "$rc" -eq 0 ] && { [ -z "$ERROR_RE" ] || ! grep -qE "$ERROR_RE" <<<"$out"; }; then
     LAST_OUT=""; return 0
   fi
@@ -132,12 +135,16 @@ unexpected_pass=0
 listed_tmp="$(mktemp)"
 trap 'rm -f "$listed_tmp"' EXIT
 
-while IFS='|' read -r root rel status note; do
+while IFS='|' read -r root rel status note diagnostic; do
   # skip blank lines and comments
   [ -z "${root// }" ] && continue
   case "${root#"${root%%[![:space:]]*}"}" in \#*) continue ;; esac
   printf '  %-30s %-24s ' "$root" "$rel"
   echo "$root/$rel" >>"$listed_tmp"
+  case "$status" in
+    gated|quarantine) ;;
+    *) echo "FAIL: invalid manifest status: $status"; fails=$((fails + 1)); continue ;;
+  esac
   if check_one "$root" "$rel"; then
     if [ "$status" = gated ]; then
       echo "PASS"
@@ -152,6 +159,22 @@ while IFS='|' read -r root rel status note; do
       printf '%s\n' "${LAST_OUT//$'\n'/$'\n        '}" | sed '1s/^/        /'
       fails=$((fails + 1))
     else
+      # A crashed or missing process cannot establish a type-checking rejection.
+      if [[ "$PROVER" == idris2 || "$PROVER" == lean4 ]]; then
+        if (( LAST_RC > 1 )) || ! grep -qE "$ERROR_RE" <<<"$LAST_OUT"; then
+          echo "FAIL: quarantine needs a compiler diagnostic (exit $LAST_RC)"
+          printf '%s\n' "$LAST_OUT"
+          fails=$((fails + 1))
+          continue
+        fi
+        if [[ -z "$diagnostic" ]] || ! grep -Eq -- "$diagnostic" <<<"$LAST_OUT"; then
+          echo "FAIL: compiler output differs from the recorded quarantine diagnostic"
+          printf '%s\n' "$LAST_OUT"
+          fails=$((fails + 1))
+          continue
+        fi
+        printf 'rejected by %s (exit %s)\n%s\n' "$CMD" "$LAST_RC" "$LAST_OUT"
+      fi
       echo "fail (quarantined, expected)"
       [ -n "${note// }" ] && echo "        reason:$note"
     fi

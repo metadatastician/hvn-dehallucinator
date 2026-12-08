@@ -1,10 +1,10 @@
 # Idris2 proof manifest — read by scripts/check-proofs.sh idris2
-# Format: <source-root>|<module-relative-to-source-root>|gated|quarantine|<note>
+# Format: <source-root>|<module>|<status>|<note>[|<expected diagnostic ERE>]
 # gated      = must compile.  quarantine = known-broken, must keep failing.
-# Ground-truthed 2026-07-17 with idris2 0.7.0 (developer/tools/opt/pack).
-verification/proofs/idris2|ABI/Foreign.idr|gated| the one shipped Idris2 module that compiles — real content, not a stub
-verification/proofs/idris2|Types.idr|quarantine| Undefined name LTE (needs Data.Nat); Idris1-era template, has never compiled
-verification/proofs/idris2|ABI/Layout.idr|quarantine| Undefined name NonZero (needs Data.Nat); then a genuine unification failure (S ?x vs f .fieldAlignment)
-verification/proofs/idris2|ABI/Platform.idr|quarantine| Undefined name LTE (needs Data.Nat); then Undefined name lteRefl
-verification/proofs/idris2|ABI/Pointers.idr|quarantine| .nonNull declared at quantity 0 (erased) yet projected into a value position, plus a unification failure — design decision, not a typo
-verification/proofs/idris2|ABI/Compliance.idr|quarantine| depends on quarantined ABI.Layout / ABI.Platform
+# Expected classifications; Idris2 0.8.0-b6cbc25d5; enforced on HVN source by the inherited-idris job.
+verification/proofs/idris2|ABI/Foreign.idr|gated| typed return-value model; no engine correspondence
+verification/proofs/idris2|Types.idr|gated| Bounded and NonEmpty examples compile; the file imports Data.Nat
+verification/proofs/idris2|ABI/Layout.idr|quarantine| paddingFor cannot resolve NonZero|^Error: While processing type of paddingFor\. Undefined name NonZero
+verification/proofs/idris2|ABI/Platform.idr|quarantine| ptrSizeAtLeast4 cannot resolve LTE|^Error: While processing type of ptrSizeAtLeast4\. Undefined name LTE
+verification/proofs/idris2|ABI/Pointers.idr|quarantine| safePtrNeverNull projects the erased nonNull field|^Error: While processing right hand side of safePtrNeverNull\..*nonNull.* is not accessible
+verification/proofs/idris2|ABI/Compliance.idr|quarantine| depends on quarantined ABI.Layout; its paddingFor lacks NonZero|^Error: While processing type of paddingFor\. Undefined name NonZero

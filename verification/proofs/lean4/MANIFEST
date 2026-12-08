@@ -1,5 +1,5 @@
 # Lean4 proof manifest — read by scripts/check-proofs.sh lean4
-# Format: <source-root>|<module-relative-to-source-root>|gated|quarantine|<note>
-# Ground-truthed 2026-07-17 with Lean leanprover/lean4:v4.15.0 (via elan).
-verification/proofs/lean4|ApiTypes.lean|quarantine| ApiTypes.lean:44 `Nat.zero_le max` application type mismatch — `max` used where Nat is expected; has never compiled
+# Format: <source-root>|<module>|<status>|<note>[|<expected diagnostic ERE>]
+# Expected classifications; Lean 4.15.0; enforced on HVN source by the recheck-legs job.
+verification/proofs/lean4|ApiTypes.lean|gated| Bounded-value example compiles under pinned Lean 4.15.0; no engine type correspondence
 verification/proofs/lean4|Haruspex.lean|gated| Lean recheck leg of Haruspex (re-proved); 2026-11-09 with Lean 4.15.0; scripts/check-recheck-legs.sh also requires every #print axioms empty
