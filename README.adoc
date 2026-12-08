@@ -173,6 +173,11 @@ implementation did not do — see <<The Incident (2026-08-23/24)>> below.
 * `update` runs the bound verifier. A reading contains the natural-number
   count and the echoed baseline N. A missing or mismatched echo is a failed
   measurement.
+* A verifier that runs code from the target is listed `sandboxed` in
+  `engine/verifiers.allow` and runs only inside the sandbox configured in
+  `engine/sandbox.conf` (bubblewrap by default; GNU Guix as the alternative).
+  If no sandbox can start, the engine refuses or gives no count; it never
+  falls back to the host (ADR 0004, PROOF-STATUS HD-S).
 * `COMPLETE` is reachable only when the verifier itself returns `0`.
 * If the verifier cannot run, the engine exits non-zero and writes no progress.
   A recorded `COMPLETE` is demoted to `RUNNING`, because nothing now confirms
