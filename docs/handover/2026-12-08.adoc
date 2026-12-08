@@ -1,0 +1,54 @@
+// SPDX-License-Identifier: CC-BY-SA-4.0
+// Copyright (c) Jonathan D.A. Jewell <j.d.a.jewell@open.ac.uk>
+= Handover 2026-12-08: verifier binding and sandbox
+
+Work paused on the owner's instruction (low credit); it resumes next week.
+This note covers one session's work only.
+
+== Merged
+
+* #64, #65: the CodeRabbit follow-ups to #60/#61, and the false-claim test.
+* #66: ADR 0004. The verifier is bound at the baseline, by name, from
+  `engine/verifiers.allow`. The verifier echoes N. `needs-n` arity.
+  Agda and TLA+ models updated; difftest mutants added. PROOF-STATUS row HD-V.
+* #74: CODEOWNERS for `engine/verifiers.allow` and `engine/`.
+* #78 (11db1ab): the `sandboxed` allowlist flag, enforced by the engine.
+  `engine/sandbox/run-bwrap.sh` is the default backend. The Guix wrapper from #73
+  stays as the alternative, selected in `engine/sandbox.conf`.
+  PROOF-STATUS row HD-S.
+
+== Evidence (as run, 2026-12-07)
+
+[cols="2,1,3"]
+|===
+| Suite | Result | Where
+
+| `tests/sandbox_test.sh` (bubblewrap) | 39 pass / 0 fail; 10 weakened wrappers, all caught | local and CI
+| `tests/sandbox_engine_test.sh` | 36 / 0; 5 engine mutants, all caught | local and CI
+| `tests/sandbox_claim_test.sh` (bubblewrap) | 9 / 0 | local and CI
+| `tests/difftest.sh` | 23 / 0 | CI (proof-kernel); the local run hit a 30-minute limit
+| `tests/guarantee_test.sh` | 81 / 0 | local and CI
+| Guix-backend suites | *never run* | no Guix in the container or in CI
+|===
+
+== Open, for the owner
+
+. Run `just test-sandbox-guix` once on a machine with Guix. Until then, the Guix
+  backend is untested.
+. Optional: harden the proof-kernel CI job. On 2026-12-07 one apt toolchain
+  install took 28 minutes (normally 6, or 39 s), and the job hit its 45-minute
+  limit. A cache or a higher limit would fix this.
+. The allowlist is still empty. The first target-executing verifier must be
+  listed with `sandboxed` (ADR 0004, decision 5).
+
+== Known limits (stated, not hidden)
+
+* No cgroup. Process count is bounded only by the wall clock.
+* Shared kernel. The sandbox is tested at the stated limits, not proven.
+* Ubuntu 24.04 hosts need `kernel.apparmor_restrict_unprivileged_userns=0`
+  (or an AppArmor profile for bwrap). The engine refuses rather than falling
+  back to the host.
+
+== Unpushed work
+
+None.
