@@ -1,23 +1,26 @@
 // SPDX-License-Identifier: CC-BY-SA-4.0
 // Copyright (c) Jonathan D.A. Jewell <j.d.a.jewell@open.ac.uk>
-= YOUR Template Repo Roadmap
+= hvn-dehallucinator Roadmap
 
 == Current Status
 
-Initial development phase.
+This file was an unfilled template until 2026-12-08. It now records only the
+verifier track (ADR 0004). Every guarantee and its evidence is listed in
+link:PROOF-STATUS.adoc[PROOF-STATUS]. That file is authoritative; this one is
+only a summary.
 
-== Milestones
+Verifier track, as of 2026-12-08 (handover:
+link:../handover/2026-12-08.adoc[docs/handover/2026-12-08]):
 
-=== v0.1.0 - Foundation
-* [ ] Core functionality
-* [ ] Basic documentation
-* [ ] CI/CD pipeline
-
-=== v1.0.0 - Stable Release
-* [ ] Full feature set
-* [ ] Comprehensive tests
-* [ ] Production ready
+* [x] The verifier is bound at the baseline, by name, from `engine/verifiers.allow` (HD-V, #66)
+* [x] The baseline N is echoed by the verifier; `needs-n` arity (#66)
+* [x] A Guix sandbox wrapper for target-executing verifiers (#73)
+* [x] The engine enforces `sandboxed`; bubblewrap is the default backend (HD-S, #78)
+* [ ] Run the Guix-backend sandbox suites at least once (`just test-sandbox-guix`); never run so far
+* [ ] List a first real target-executing verifier as `sandboxed` (the allowlist is still empty)
+* [ ] Close the no-cgroup gap (process count is bounded only by wall clock)
+* [ ] Make the proof-kernel CI job robust to slow toolchain installs (cache, or a higher limit)
 
 == Future Directions
 
-_To be determined based on community feedback._
+_To be determined by the owner._

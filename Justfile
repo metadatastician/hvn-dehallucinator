@@ -141,6 +141,22 @@ test-verbose:
     @echo "Running tests (verbose)..."
     # TODO: Replace with verbose test command
 
+# The verifier sandbox, bubblewrap backend (the default, engine/sandbox/run-bwrap.sh):
+# containment checks with weakened-sandbox negative controls, the engine's
+# `sandboxed` flag, and the real claim verifier end to end. Needs bubblewrap
+# (and, on Ubuntu 24.04, kernel.apparmor_restrict_unprivileged_userns=0);
+# fails loudly without it (no skip).
+test-sandbox:
+    HVN_SANDBOX="$PWD/engine/sandbox/run-bwrap.sh" bash tests/sandbox_test.sh
+    bash tests/sandbox_engine_test.sh
+    HVN_SANDBOX="$PWD/engine/sandbox/run-bwrap.sh" bash tests/sandbox_claim_test.sh
+
+# The same containment checks against the Guix backend (engine/sandbox/run-sandboxed.sh).
+# Needs guix + guix-daemon; fails loudly without them (no skip).
+test-sandbox-guix:
+    HVN_SANDBOX="$PWD/engine/sandbox/run-sandboxed.sh" bash tests/sandbox_test.sh
+    HVN_SANDBOX="$PWD/engine/sandbox/run-sandboxed.sh" bash tests/sandbox_claim_test.sh
+
 # Smoke test
 test-smoke:
     @echo "Smoke test..."

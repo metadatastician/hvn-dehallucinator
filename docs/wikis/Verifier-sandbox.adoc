@@ -1,0 +1,50 @@
+// SPDX-License-Identifier: CC-BY-SA-4.0
+// Copyright (c) Jonathan D.A. Jewell <j.d.a.jewell@open.ac.uk>
+= Verifier sandbox
+:toc: preamble
+
+Staged here for the project wiki. The `.wiki` repository was not attached on
+2026-12-08, so BerryWiki sync is still to do. The normative source is
+link:../decisions/0004-verifier-bound-at-baseline.adoc[ADR 0004], with PROOF-STATUS rows HD-V and HD-S.
+
+== For users
+
+The engine decides COMPLETE only from a verifier's count. Which verifier is
+fixed at `init` (`--verifier <name>`, default `rescript`). You cannot change it
+at `update`. A verifier that runs code from your project (a build, a test
+suite) runs inside a sandbox. If no sandbox can start, you get a refusal
+(exit 1 at `init`) or no count (exit 4 at `update`), never a host run.
+
+== For maintainers
+
+* `engine/verifiers.allow` holds one `<name> <path> [needs-n] [sandboxed]` per
+  line. It is protected by CODEOWNERS. Reviewing it is the control point.
+* `engine/sandbox.conf` selects `backend bwrap` (default) or `backend guix`.
+  It also sets the limits: `wall-seconds`, `cpu-seconds`, `memory-mb`, `fsize-mb`.
+  Toolchain directories are added with `ro <abs>`.
+* Ubuntu 24.04 needs `kernel.apparmor_restrict_unprivileged_userns=0` for bwrap.
+* `just test-sandbox` runs the bubblewrap suite. `just test-sandbox-guix` runs
+  the Guix one, which has not been run yet.
+
+== For developers
+
+* The protocol is `bash <script> <target> <N>`, and the script prints
+  `<remaining> <N>`. For `init-from` there is no N.
+* Sandboxed: `run-bwrap.sh` copies the target (`cp -a`, symlinks kept) and
+  mounts it read-only at `/work/target`. Scratch is at `/scratch`. There is no
+  network, the environment is cleared, the user is uid 65534, and ulimits apply.
+  Only the first stdout line (at most 4096 bytes) comes back.
+* Every isolation claim has a probe with a host control, and a weakened-wrapper
+  mutant that must be caught (`tests/sandbox_test.sh`,
+  `tests/sandbox_engine_test.sh`).
+
+== For theorists
+
+A sandbox failure is modelled as a failed reading. The Agda core and the
+TLA+ spec need no new state for it: a failed reading already costs an attempt,
+demotes COMPLETE, and writes no progress. The difftest checks that both models
+agree with the real engine on 3,191 traces. It also checks that they reject
+engine mutants, including "unlisted verifier accepted", "echo not checked" and
+"needs-n init-from accepted". Containment itself is an empirical claim, tested
+and not proven. Open questions: there is no cgroup (process count), and the
+kernel is shared.

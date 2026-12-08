@@ -79,6 +79,9 @@ the baseline, and never again.
      and a sixth line that is not a well-formed name, as it refused 4-line
      files when the target was bound.
 5. *No target-executing verifier on the allowlist until a sandbox exists.*
+   (Since 2026-12-07 a sandbox exists, and the engine enforces it: a
+   target-executing verifier may be listed only with the `sandboxed` flag. See
+   the implementation notes below.)
    A verifier that runs code from the target (a build, a test suite) stays
    under `tests/`. The cargo claim verifier of PR #64 is one. The shipped
    allowlist (`engine/verifiers.allow`) holds no entries. This is a policy on
@@ -116,3 +119,80 @@ a container, or a Guix shell with `--container`.
 === Neutral
 
 * Target-executing verifiers wait on the sandbox, an estate-wide item.
+
+== Implementation note: the sandbox (2026-12-07)
+
+The sandbox requirement above now has an implementation, built as the owner
+chose (GNU Guix `shell --container`): `engine/sandbox/run-sandboxed.sh`. It
+runs a verifier script on a COPY of the target inside a container with no
+network, a read-only copy of the target (symlinks kept as symlinks, never
+dereferenced), a discarded scratch directory, a clean environment, bounded
+wall clock, CPU, memory, file size and output, and only the first line of
+stdout coming back. It exits 2 and says so when Guix is missing; it never falls
+back to running the verifier outside a container.
+
+What was tested, in `tests/sandbox_test.sh` (`just test-sandbox`): each
+requirement above as an attempt to break it from inside the container, a
+positive control, and nine WEAKENED copies of the wrapper (network granted, the
+caller's environment passed in, symlinks dereferenced, a writable target, host
+`/tmp` exposed, limits removed, scratch kept, a fallback to running outside, no
+timeout), each of which must fail its own check. `tests/sandbox_claim_test.sh`
+runs the real cargo claim verifier through it end to end: the claim fixtures
+give the same answers inside the sandbox, and a hostile crate whose build script
+and tests try to read the state file and the caller's environment, see a network
+interface and write on the host is contained (and leaks when run outside).
+
+Stated limits, not hidden:
+
+* the number of processes is bounded only by the wall-clock timeout, which ends
+  the whole container (a PID namespace); there is no cgroup, so no process-count
+  or CPU-share limit beyond `ulimit`;
+* the container shares the host kernel, and `guix` plus a running `guix-daemon`
+  with substitute keys authorised is a hard dependency; CI does not provide it yet,
+  so neither test is wired into CI (an owner decision: it adds a workflow and its
+  lock entries);
+* the Guix Rust is 1.60.0, so a crate needing a newer toolchain does not build
+  inside the sandbox;
+* the sandbox does not make a verifier correct, only contained. Decision 5 still
+  stands: `engine/verifiers.allow` holds no entries, and listing a
+  target-executing verifier is the owner's review decision.
+
+== Implementation note: the engine enforces the sandbox; bubblewrap by default (2026-12-07)
+
+Owner ruling 2026-12-07: the sandbox is bubblewrap, wired so that the engine
+enforces it, with the Guix wrapper above kept as an alternative backend.
+
+* *The flag.* An allowlist line may carry `sandboxed`
+  (`<name> <path> [needs-n] [sandboxed]`, each flag at most once). The engine
+  never runs a `sandboxed` verifier on the host: `update`, `verify` and
+  `init-from` run it through the backend that `engine/sandbox.conf` names.
+  Before binding one, and before every run, the engine asks the backend to
+  `--probe`; if no sandbox can start, the binding is refused (exit 1, state
+  untouched) and an update gives no count (exit 4). It never falls back.
+* *The backends.* `engine/sandbox/run-bwrap.sh` (bubblewrap, the default) and
+  `engine/sandbox/run-sandboxed.sh` (GNU Guix) take the same options and give
+  the verifier the same sandbox, so `tests/sandbox_test.sh` checks both, each
+  with its own weakened copies that must be caught. The bubblewrap backend
+  mounts only `/usr` (with its `/bin` and `/lib*` views), the two `/etc` files
+  the dynamic linker and `alternatives` need, the read-only toolchain
+  directories named by `ro` lines in `engine/sandbox.conf`, the read-only copy
+  of the target, the scratch directory and the script. It runs as uid nobody
+  with no capabilities, a cleared environment, and fresh user, PID, network,
+  IPC, UTS and cgroup namespaces. bubblewrap is run from a fixed path, never
+  looked up on PATH.
+* *The configuration.* `engine/sandbox.conf` (shipped with every setting
+  commented out, so the defaults hold) chooses the backend, the bubblewrap
+  path, the toolchain directories and the limits. It is in the root and under
+  CODEOWNERS, like the allowlist.
+* *CI.* The bubblewrap backend runs in the Engine Guarantee workflow on every
+  pull request. Ubuntu 24.04 restricts unprivileged user namespaces through
+  AppArmor, which bubblewrap needs, so that job sets
+  `kernel.apparmor_restrict_unprivileged_userns=0`; a user's Ubuntu 24.04
+  machine needs the same, or an AppArmor profile for bwrap. The Guix backend
+  is still not run in CI (`just test-sandbox-guix` runs it where Guix is).
+
+Limits that still hold for both backends: no cgroup, so the number of
+processes is bounded only by the wall clock; the host kernel is shared; and a
+sandbox makes a verifier contained, not correct. `engine/verifiers.allow` still
+ships with no entries: listing a target-executing verifier, with `sandboxed`,
+is the owner's review decision.

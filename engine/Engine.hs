@@ -115,7 +115,12 @@ allowFileOf root = root </> "engine" </> "verifiers.allow"
 data VerifierArity = CanSetBaseline | NeedsBaseline
 
 -- A verifier entry: its path and declared arity.
-data Entry = Entry FilePath VerifierArity
+-- Where a verifier runs. `sandboxed` entries run under bubblewrap with the
+-- limits in engine/sandbox.conf (ADR 0004, decision 5); every other entry runs
+-- on the host, as the shipped `rescript` verifier does.
+data Isolation = Host | Sandboxed
+
+data Entry = Entry FilePath VerifierArity Isolation
 
 defaultVerifier :: String
 defaultVerifier = "rescript"
@@ -148,20 +153,24 @@ readAllowlist root = do
             Left e | isDoesNotExistError e -> Right []
                    | otherwise -> Left ("cannot read verifiers.allow: " ++ show e)
             Right contents -> mapM entry (filter keep (zip [1 :: Int ..] (lines contents)))
-    return $ extra >>= \es -> check ((defaultVerifier, Entry builtinVerifierPath CanSetBaseline) : es)
+    return $ extra >>= \es -> check ((defaultVerifier, Entry builtinVerifierPath CanSetBaseline Host) : es)
   where
     keep (_, l) = let t = trim l in not (null t) && take 1 t /= "#"
     entry (i, l) = case words l of
-        [n, p]            -> named i n p CanSetBaseline
-        [n, p, "needs-n"] -> named i n p NeedsBaseline
-        _ -> Left ("verifiers.allow line " ++ show i ++ ": expected `<name> <path> [needs-n]`")
-    named i n p k
+        (n : p : flags)
+            | all (`elem` ["needs-n", "sandboxed"]) flags
+            , length flags == length (nubOrd flags) ->
+                named i n p (if "needs-n" `elem` flags then NeedsBaseline else CanSetBaseline)
+                            (if "sandboxed" `elem` flags then Sandboxed else Host)
+        _ -> Left ("verifiers.allow line " ++ show i
+                   ++ ": expected `<name> <path> [needs-n] [sandboxed]`, each flag at most once")
+    named i n p k s
         | not (validName n) =
             Left ("verifiers.allow line " ++ show i ++ ": malformed name " ++ show n)
         | not (validVerifierPath p) =
             Left ("verifiers.allow line " ++ show i ++ ": path " ++ show p
                   ++ " is not under engine/ (or has `..`)")
-        | otherwise = Right (n, Entry p k)
+        | otherwise = Right (n, Entry p k s)
     check es
         | length names /= length (nubOrd names) =
             Left "verifiers.allow: a name is listed twice, or `rescript` is redefined"
@@ -178,7 +187,7 @@ resolveVerifier root name
         Right es -> case lookup name es of
             Nothing -> return (Left ("verifier " ++ show name ++ " is not on the allowlist ("
                                      ++ allowFileOf root ++ ")"))
-            Just (Entry p k) -> do
+            Just (Entry p k s) -> do
                 let listed = root </> p
                 resolved <- tryIOError $ do
                     checkout <- canonicalizePath root
@@ -191,7 +200,7 @@ resolveVerifier root name
                     Right (_, _, _, False) ->
                         Left ("verifier " ++ show name ++ " is listed but missing: " ++ listed)
                     Right (checkout, engine, full, True)
-                        | beneath checkout engine && beneath engine full -> Right (Entry full k)
+                        | beneath checkout engine && beneath engine full -> Right (Entry full k s)
                         | otherwise -> Left ("verifier " ++ show name ++ " resolves outside the checkout's engine directory")
   where
     beneath parent child = child /= parent && isRelative (makeRelative parent child)
@@ -303,10 +312,17 @@ runVerifier root name target baseline = do
     if not okT then return (Left ("target directory does not exist: " ++ target))
     else case rv of
       Left e -> return (Left e)
-      Right (Entry _ NeedsBaseline) | Nothing <- baseline ->
+      Right (Entry _ NeedsBaseline _) | Nothing <- baseline ->
         return (Left ("verifier " ++ show name ++ " is declared needs-n and cannot run without a baseline"))
-      Right (Entry path _) -> do
-        r <- tryIOError (readProcessWithExitCode "bash" (path : target : maybe [] (pure . show) baseline) "")
+      Right (Entry path _ isolation) -> do
+        cmd <- case isolation of
+            Host -> return (Right ("bash", path : target : maybe [] (pure . show) baseline))
+            Sandboxed -> probeSandbox root >>= \p -> case p of
+                Left e  -> return (Left e)
+                Right () -> fmap (\c -> sandboxCommand root c path target baseline) <$> readSandboxConf root
+        r <- case cmd of
+            Left e -> return (Right (ExitFailure 125, "", "sandbox unavailable: " ++ e))
+            Right (prog, args) -> tryIOError (readProcessWithExitCode prog args "")
         return $ case r of
             Left e -> Left ("verifier failed to run: " ++ show e)
             Right (ExitSuccess, out, _) -> reading (words out)
@@ -323,6 +339,106 @@ runVerifier root name target baseline = do
                               ++ show (unwords ws))
         (Just b, _)  -> Left ("verifier did not print `<remaining> " ++ show b ++ "`: "
                               ++ show (unwords ws))
+
+-- ------------------------------------------------------------- sandbox -----
+-- A verifier listed `sandboxed` never runs on the host: the engine runs it
+-- through a sandbox backend in the root (ADR 0004, decision 5), one of
+--     engine/sandbox/run-bwrap.sh       bubblewrap, the default (owner ruling
+--                                       2026-12-07)
+--     engine/sandbox/run-sandboxed.sh   GNU Guix `shell --container`
+-- Both take the same options and give the verifier the same sandbox: no
+-- network, a read-only COPY of the target at /work/target, a discarded
+-- scratch directory, no engine root, state file, home or host /tmp, a cleared
+-- environment, and CPU, memory, file-size, wall-clock and output limits; only
+-- the first line of its stdout comes back. tests/sandbox_test.sh checks each
+-- property against each backend, with weakened copies that must be caught.
+--
+-- engine/sandbox.conf is in the root, never the target, and under CODEOWNERS
+-- like the allowlist. One setting per line (`#` comments):
+--     backend bwrap|guix        default bwrap
+--     bwrap <absolute path>     bubblewrap binary, default /usr/bin/bwrap
+--                               (never looked up on PATH, which the caller controls)
+--     ro <absolute directory>   bwrap only: a read-only toolchain directory;
+--                               its bin/, if any, goes on the sandbox PATH
+--     pkg <guix package>        guix only: a package in the container
+--     wall-seconds <n>  cpu-seconds <n>  memory-mb <n>  fsize-mb <n>
+--                               defaults 900, 600, 8192, 1024
+-- A missing file means the defaults. A malformed file, or a backend that
+-- cannot start a sandbox here (its --probe fails), refuses the binding
+-- (exit 1, state untouched) and gives no count at update (exit 4).
+
+data SandboxConf = SandboxConf
+    { sbBackend :: String, sbBwrap :: FilePath, sbRo :: [FilePath], sbPkgs :: [String]
+    , sbWall :: Int, sbCpu :: Int, sbMemMb :: Int, sbFsizeMb :: Int }
+
+sandboxConfOf :: FilePath -> FilePath
+sandboxConfOf root = root </> "engine" </> "sandbox.conf"
+
+readSandboxConf :: FilePath -> IO (Either String SandboxConf)
+readSandboxConf root = do
+    raw <- tryIOError (readFile' (sandboxConfOf root))
+    return $ case raw of
+        Left e | isDoesNotExistError e -> Right defaults
+               | otherwise -> Left ("cannot read sandbox.conf: " ++ show e)
+        Right contents -> foldl step (Right defaults)
+                             (filter keep (zip [1 :: Int ..] (lines contents)))
+  where
+    defaults = SandboxConf "bwrap" "/usr/bin/bwrap" [] [] 900 600 8192 1024
+    keep (_, l) = let t = trim l in not (null t) && take 1 t /= "#"
+    absolute p = take 1 p == "/" && p /= "/" && not (any isControl p) && notElem ".." (splitOn p)
+    splitOn s = case break (== '/') s of
+        (a, [])       -> [a]
+        (a, _ : rest) -> a : splitOn rest
+    pkgName p = case p of
+        (c : cs) -> (c `elem` ['a' .. 'z'] || isDigit c)
+                    && all (`elem` (['a' .. 'z'] ++ ['A' .. 'Z'] ++ ['0' .. '9'] ++ "._:+@-")) cs
+        [] -> False
+    bad i = Left ("sandbox.conf line " ++ show i ++ ": expected `backend bwrap|guix`, \
+                  \`bwrap|ro <absolute path>`, `pkg <name>` or \
+                  \`wall-seconds|cpu-seconds|memory-mb|fsize-mb <n>`")
+    step acc (i, l) = acc >>= \c -> case words l of
+        ["backend", b] | b `elem` ["bwrap", "guix"] -> Right c { sbBackend = b }
+        ["bwrap", p] | absolute p -> Right c { sbBwrap = p }
+        ["ro", p]    | absolute p -> Right c { sbRo = sbRo c ++ [p] }
+        ["pkg", p]   | pkgName p -> Right c { sbPkgs = sbPkgs c ++ [p] }
+        [k, v] | Just n <- natural v, n > 0, n < 10000000 -> case k of
+            "wall-seconds" -> Right c { sbWall = n }
+            "cpu-seconds"  -> Right c { sbCpu = n }
+            "memory-mb"    -> Right c { sbMemMb = n }
+            "fsize-mb"     -> Right c { sbFsizeMb = n }
+            _              -> bad i
+        _ -> bad i
+
+-- The backend wrapper (fixed, in the root) and the options the conf gives it.
+sandboxWrapper :: FilePath -> SandboxConf -> (FilePath, [String])
+sandboxWrapper root c = case sbBackend c of
+    "guix" -> ( root </> "engine" </> "sandbox" </> "run-sandboxed.sh"
+              , limits ++ concat [ ["--pkg", p] | p <- sbPkgs c ] )
+    _      -> ( root </> "engine" </> "sandbox" </> "run-bwrap.sh"
+              , ["--bwrap", sbBwrap c] ++ limits ++ concat [ ["--ro", d] | d <- sbRo c ] )
+  where
+    limits = [ "--timeout", show (sbWall c), "--cpu", show (sbCpu c)
+             , "--mem-mb", show (sbMemMb c), "--fsize-mb", show (sbFsizeMb c) ]
+
+-- The command that runs `script` on `target` (with N, when there is one).
+sandboxCommand :: FilePath -> SandboxConf -> FilePath -> FilePath -> Maybe Int -> (FilePath, [String])
+sandboxCommand root c script target baseline =
+    let (w, opts) = sandboxWrapper root c
+    in ("bash", w : opts ++ [target, script] ++ maybe [] (pure . show) baseline)
+
+-- Can the configured backend start a sandbox here? (`--probe`, exit 0.)
+probeSandbox :: FilePath -> IO (Either String ())
+probeSandbox root = readSandboxConf root >>= \sc -> case sc of
+    Left e -> return (Left e)
+    Right c -> do
+        let (w, opts) = sandboxWrapper root c
+        ok <- doesFileExist w
+        if not ok then return (Left ("sandbox backend missing: " ++ w)) else do
+            r <- tryIOError (readProcessWithExitCode "bash" (w : "--probe" : opts) "")
+            return $ case r of
+                Right (ExitSuccess, _, _) -> Right ()
+                Right (_, _, err) -> Left ("the " ++ sbBackend c ++ " sandbox cannot start: " ++ trim err)
+                Left e -> Left ("the " ++ sbBackend c ++ " sandbox cannot start: " ++ show e)
 
 -- ------------------------------------------------------------ witness ------
 -- When the engine regresses or refuses, it cites the blind-spot witness rather
@@ -437,9 +553,12 @@ initExplicit root total dir vname
 bindVerifier :: FilePath -> Bool -> String -> IO ()
 bindVerifier root measuring vname = resolveVerifier root vname >>= \rv -> case rv of
     Left e -> die ("cannot bind a verifier: " ++ e ++ " (state untouched)")
-    Right (Entry _ NeedsBaseline) | measuring ->
+    Right (Entry _ NeedsBaseline _) | measuring ->
         die ("cannot set a baseline by measuring with " ++ show vname ++ ": it is declared \
              \needs-n; use `init <n> <targetdir> --verifier " ++ vname ++ "` (state untouched)")
+    Right (Entry _ _ Sandboxed) -> probeSandbox root >>= \p -> case p of
+        Left e -> die ("cannot bind sandboxed verifier " ++ show vname ++ ": " ++ e ++ " (state untouched)")
+        Right () -> return ()
     Right _ -> return ()
 
 -- A baseline of 0 items is not a baseline: with nothing to do, "0 remaining" is
