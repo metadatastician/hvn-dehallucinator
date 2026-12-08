@@ -219,7 +219,9 @@ PROOF-POLICY §6 asks for proof toolchains from the repository's Guix manifest
 or its container. Here they come from the Ubuntu 24.04 archive, because
 `guix.scm` is the template's: it carries coreutils and bash, and none of the
 tools below. The proof-kernel jobs assert the tool versions they use. The
-inherited Idris2 job checks its pinned compiler revision directly.
+inherited Idris2 job checks the full source revision before building. On a
+cache hit it selects the installation by a key containing that revision and
+checks the compiler version string, as it does after a build.
 
 [cols="1,2,3,1",options="header"]
 |===
