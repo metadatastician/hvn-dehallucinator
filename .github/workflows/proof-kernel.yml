@@ -3,6 +3,7 @@
 # SPDX-FileCopyrightText: 2026 Jonathan D.A. Jewell
 #
 # Proof Kernel. What stays local here:
+#   * inherited-idris: the six template ABI and core-type proof files (#29);
 #   * models-agree-with-engine (HD-F-E): tests/difftest.sh runs the real engine
 #     and requires EngineCore.agda and Engine.tla to reproduce every trace;
 #   * recheck-legs: the mechanical cross-check of the 546-row explorer table in
@@ -28,6 +29,48 @@ concurrency:
 permissions:
   contents: read
 jobs:
+  inherited-idris:
+    name: Recheck the inherited Idris2 manifest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      IDRIS_REF: b6cbc25d5cd2ef2a250556266fd7b68dfc360f8b
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install compiler runtime
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends chezscheme libgmp-dev
+      - name: Cache the pinned Idris2 installation
+        id: idris-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.idris2
+          key: hdh-idris2-ubuntu2404-${{ runner.arch }}-${{ env.IDRIS_REF }}
+      - name: Build Idris2 0.8.0 at the estate pin
+        if: steps.idris-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          git init "$RUNNER_TEMP/idris2"
+          git -C "$RUNNER_TEMP/idris2" fetch -q --depth 1 https://github.com/idris-lang/Idris2.git "$IDRIS_REF"
+          git -C "$RUNNER_TEMP/idris2" checkout -q --detach FETCH_HEAD
+          test "$(git -C "$RUNNER_TEMP/idris2" rev-parse HEAD)" = "$IDRIS_REF"
+          cd "$RUNNER_TEMP/idris2"
+          make bootstrap SCHEME=chezscheme
+          make install
+      - name: Select the pinned compiler
+        run: echo "$HOME/.idris2/bin" >> "$GITHUB_PATH"
+      - name: Check each inherited Idris2 module and its quarantine controls
+        run: |
+          set -euo pipefail
+          idris2 --version | grep -E 'version 0\.8\.0-b6cbc25d5([0-9a-f]*)([^0-9a-f]|$)'
+          git rev-parse HEAD
+          test -s verification/proofs/idris2/MANIFEST
+          test -f verification/proofs/idris2/ABI/Foreign.idr
+          bash scripts/check-proofs.sh idris2
+          bash tests/proofs/abi_quarantine_test.sh idris2
   models-agree-with-engine:
     # HD-F-E: tests/difftest.sh runs the real engine over 3,191 command
     # sequences and requires EngineCore.agda (via the proof kernel) and
@@ -86,6 +129,14 @@ jobs:
           echo /opt/lean/lean-4.15.0-linux/bin >> "$GITHUB_PATH"
       - name: Assert the pinned toolchain
         run: bash scripts/assert-toolchain.sh coq lean agda
+      - name: Check the Lean manifest and its quarantine controls
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD
+          test -s verification/proofs/lean4/MANIFEST
+          test -f verification/proofs/lean4/ApiTypes.lean
+          bash scripts/check-proofs.sh lean4
+          bash tests/proofs/abi_quarantine_test.sh lean4
       - name: Gate refuses its negative controls
         run: bash tests/proofs/recheck_legs_test.sh
       # The mechanical bridge: Agda (residual-evidence-types' own checker),

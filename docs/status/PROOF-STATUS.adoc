@@ -104,8 +104,13 @@ claim that a target is verified rests on it.
 | HD-H-RL | The Rocq and Lean recheck legs (PROOF-POLICY §2) of the HD-H theory theorems, `Haruspex.Check` and `HaruspexExplorer`: each restated over a restatement of the residual-evidence-types Core and finite checker, and re-proved, with no axiom in either prover. That the restated statements are the Agda ones is recorded side by side. The explorer legs are RECONCILED (§2.2; owner ruling 2026-11-16), so they count towards a grade. The `Haruspex.Check` legs are BRIDGE-PENDING on the owner's review, so they do not yet count | PROVEN | `verification/proofs/coq/Haruspex.v#Lemma sound_given`, `verification/proofs/coq/Haruspex.v#Lemma outputs_match`, `verification/proofs/lean4/Haruspex.lean#theorem sound_given`, `verification/proofs/lean4/Haruspex.lean#theorem outputs_match`; gates `.github/workflows/rocq-gate.yml#Rocq Gate` and `.github/workflows/lean-axioms-gate.yml#Lean Axioms Gate` (suite gates, out-of-process axiom judgement), and locally `scripts/check-recheck-legs.sh`, no longer run in CI, negative controls `tests/proofs/recheck_legs_test.sh`; correspondence `docs/status/RECHECK-CORRESPONDENCE.adoc#correspondence-status`. Mechanical bridge: Agda (residual-evidence-types' own checker), Rocq and Lean each compute the 546-configuration explorer table and must equal `tests/crosscheck/explorer-table.txt`; a changed table is refused by all three (`tests/crosscheck/check.sh`)
 | HD-H-A | When Haruspex's verdict is applied to an actual context, the schema's listing contains the actual reading. The checker proves its verdicts for the readings the schema lists. A verdict transfers to an actual reading only with this premise, which the author of each schema discharges, or states | ASSUMED | `verification/proofs/agda/Haruspex.agda#actual-sound`, `verification/proofs/agda/Haruspex.agda#listing-complete-sound` (the premise discharged once for a schema whose listing is complete)
 | HD-H-R | A runtime harness that runs Haruspex on schemas supplied at run time and reports to the author (the Idris2 layer) | OPEN | none; `docs/proposals/HARUSPEX.adoc#The runtime harness (HD-H-R, OPEN)`
-| ABI-1..5, TP-1 | Idris2 ABI and core-type proofs | OPEN | template files under `verification/proofs/idris2/`; verdicts in its MANIFEST were taken in the template repo; HDH-02 (#29)
-| TP-2 | Public API type safety (Lean) | OPEN | template `verification/proofs/lean4/ApiTypes.lean`, quarantined, has never compiled; HDH-02 (#29)
+| ABI-1 | Non-null pointers | OPEN | `verification/proofs/idris2/ABI/Pointers.idr`. Idris2 rejects `safePtrNeverNull` because its erased `nonNull` field is inaccessible.
+| ABI-2 | Field layout and alignment | OPEN | `verification/proofs/idris2/ABI/Layout.idr`. Idris2 rejects `paddingFor` because `NonZero` is undefined.
+| ABI-3 | Platform pointer sizes | OPEN | `verification/proofs/idris2/ABI/Platform.idr`. Idris2 rejects `ptrSizeAtLeast4` because `LTE` is undefined.
+| ABI-4 | Foreign return-value model | OPEN | `verification/proofs/idris2/ABI/Foreign.idr`. Idris2 accepts the example. Runtime correspondence remains open.
+| ABI-5 | C ABI layout compliance | OPEN | `verification/proofs/idris2/ABI/Compliance.idr`. Idris2 rejects its `ABI.Layout` dependency at `paddingFor` because `NonZero` is undefined.
+| TP-1 | Core type model | OPEN | `verification/proofs/idris2/Types.idr`. Idris2 accepts the bounded and nonempty types. Correspondence to engine types remains open.
+| TP-2 | Public API type model | OPEN | `verification/proofs/lean4/ApiTypes.lean`. Lean accepts the bounded-value example. Correspondence to a public engine API remains open.
 |===
 
 [[exceptions]]
@@ -213,9 +218,8 @@ grade is PWG-3, which does not discharge §2.
 PROOF-POLICY §6 asks for proof toolchains from the repository's Guix manifest
 or its container. Here they come from the Ubuntu 24.04 archive, because
 `guix.scm` is the template's: it carries coreutils and bash, and none of the
-tools below. Each run asserts what it installed and fails on a mismatch
-(`scripts/assert-toolchain.sh`, called by every job of
-`.github/workflows/proof-kernel.yml`).
+tools below. The proof-kernel jobs assert the tool versions they use. The
+inherited Idris2 job checks its pinned compiler revision directly.
 
 [cols="1,2,3,1",options="header"]
 |===
@@ -241,26 +245,36 @@ tools below. Each run asserts what it installed and fails on a mismatch
 | `guix.scm` provides no Rocq
 | open
 
-| Lean recheck leg (HD-H-RL)
+| Inherited ABI and core-type manifest (ABI-1..5, TP-1)
+| Idris2 0.8.0 at `b6cbc25d5cd2ef2a250556266fd7b68dfc360f8b`, bootstrapped with Chez Scheme on Ubuntu 24.04; full source revision checked before building, compiler version checked on every run
+| `guix.scm` provides no Idris2
+| open
+
+| Lean recheck leg (HD-H-RL) and inherited API model (TP-2)
 | Lean 4.15.0 from the upstream release archive `lean-4.15.0-linux.tar.zst`, sha256 `af71a2569a9f68337de2434829b3008cd8e32c436e9cb6bd8c84a2c2ba3585c9`; `bin/lean` sha256 `eacf754d25ae86ea076882a34b9444f2485659d9df4266b821443b28ca95a215`; core only, no Mathlib or Batteries
 | `guix.scm` provides no Lean; the Ubuntu archive has none
 | open
 |===
 
-All five close together, by a `guix.scm` (or container) that provides these
+These toolchain deviations close together, by a `guix.scm` (or container) that provides these
 tools and a CI that runs in it.
 
 == Files inherited from the template
 
-These were imported verbatim from `rsr-template-repo` on 2026-08-25 (`cb48231`).
-They make no claim about this project. No workflow here checks them, and their
-MANIFEST verdicts are dated 2026-07-17, before this repository existed.
+The six Idris2 proof files and `ApiTypes.lean` match the HVN import of
+2026-08-25 (`cb48231`). On 2026-12-08, the pinned compilers checked these
+files on HVN source. The proof-kernel workflow repeats both manifest checks
+and their negative controls. The `inherited-idris` and `recheck-legs` jobs
+print each module name and its compiler result from the Idris2 and Lean
+manifests. `abi.ipkg` describes a separate source interface in
+`src/interface/Abi/`, with Zig exports in `src/interface/ffi/`. The examples
+have no checked correspondence to those symbols or to the Haskell engine.
 
 [cols="2,3",options="header"]
 |===
 | File | What it is
-| `verification/proofs/coq/TypeSafety.v` | Template example; tracked in HDH-02 (#29).
-| `verification/proofs/idris2/`, `verification/proofs/lean4/` | The ABI-1..5 / TP-1 / TP-2 rows above; HDH-02 (#29).
+| `verification/proofs/coq/TypeSafety.v` | Separate Rocq template example, listed in `verification/proofs/coq/MANIFEST`.
+| `verification/proofs/idris2/`, `verification/proofs/lean4/ApiTypes.lean` | The ABI-1..5, TP-1 and TP-2 model rows above.
 |===
 
 `verification/proofs/tlaplus/StateMachine.tla` was removed on 2026-10-14. It
