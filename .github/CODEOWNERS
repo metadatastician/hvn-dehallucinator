@@ -12,3 +12,10 @@ SECURITY.md @hyperpolymath
 .github/workflows/ @hyperpolymath
 Trustfile.a2ml @hyperpolymath
 .machine_readable/ @hyperpolymath
+
+# The engine and its verifiers: the verifier scripts under engine/ are what the
+# allowlist names, and the engine is the only writer of COMPLETE.
+engine/ @hyperpolymath
+# The verifier allowlist is the control point for what the engine trusts to
+# measure (docs/decisions/0004-verifier-bound-at-baseline.adoc).
+engine/verifiers.allow @hyperpolymath
