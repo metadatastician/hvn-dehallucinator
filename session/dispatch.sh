@@ -89,6 +89,11 @@ case "$cmd_pair" in
     ;;
 esac
 
+# Validate before recording the checkpoint or running its hooks.
+if [[ "$cmd_pair" == "checkpoint change" ]]; then
+  bash "$script_dir/check-edit-plan.sh" "$repo_path"
+fi
+
 session_dir="$repo_path/.session"
 mkdir -p "$session_dir"
 
