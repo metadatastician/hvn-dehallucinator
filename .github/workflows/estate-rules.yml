@@ -31,6 +31,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Session checkpoint requires an edit plan
+        run: bash tests/workflows/edit_plan_test.sh
       - name: Root shape allowlist
         run: bash scripts/check-root-shape.sh .
       - name: Rulesets require only checks a workflow emits

@@ -159,3 +159,6 @@ state/state.txt.tmp
 # TLC working files (scripts/check-tla.sh uses a temporary -metadir)
 verification/proofs/tlaplus/states/
 *_TTrace_*
+
+# Local session plans, checkpoints and hook logs
+/.session/

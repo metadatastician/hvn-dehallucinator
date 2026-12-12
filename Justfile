@@ -636,7 +636,7 @@ intake-repo path=".":
     @./session/dispatch.sh intake repo "{{path}}"
 
 checkpoint-change path=".":
-    @./session/dispatch.sh checkpoint change "{{path}}"
+    @./session/dispatch.sh checkpoint change "$1"
 
 verify-maintenance path=".":
     @./session/dispatch.sh verify maintenance "{{path}}"

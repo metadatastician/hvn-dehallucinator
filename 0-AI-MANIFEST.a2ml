@@ -5,7 +5,7 @@
 #
 [metadata]
 version = "0.1.0"
-last-updated = "2026-08-25"
+last-updated = "2026-12-12"
 
 [project]
 name = "Harvard Dehallucinator"
@@ -22,6 +22,8 @@ agents = [
 [policy]
 rules = [
   "Do not duplicate tasks across sections. If a task needs multiple LLMs, note the handoff.",
+  "Before the first target edit, inspect the files read-only, write an ordered .session/PLAN.json and pass the change checkpoint documented in session/README.adoc.",
+  "Forbid global regex replacements. Name one exact file, bounded change and independent check per step. Inspect each diff and run its check before continuing.",
   "Update THIS file during sessions. Do NOT recreate per-repo TODO files.",
 ]
 

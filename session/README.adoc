@@ -34,10 +34,39 @@ This repo keeps only thin bindings:
 Run `+just session-help+` to list aliases, then use recipes such as:
 
 * `+just intake-repo path=.+`
-* `+just checkpoint-change path=.+`
+* `+just checkpoint-change .+`
 * `+just verify-maintenance path=.+`
 * `+just close-planned path=.+`
 * `+just handover-model path=.+`
+
+=== Before the first target edit
+
+Inspect the files and existing changes read-only. Create `+.session/PLAN.json+`
+at the target Git repository root. Use the full commit from `git rev-parse HEAD`.
+For example, to update the usage section and add one fixture:
+
+[source,json]
+----
+{
+  "head": "<full target commit>",
+  "steps": [
+    {"method": "patch", "path": "README.adoc", "change": "Correct the usage example", "check": "Run the documented command"},
+    {"method": "create", "path": "tests/example.res", "change": "Add the missing input", "check": "Verify the counter sees one input"}
+  ]
+}
+----
+
+Run `./session/dispatch.sh checkpoint change <repo-path>` before editing.
+The checkpoint requires Git, jq and GNU realpath. It accepts `patch` for
+an existing regular file and `create` for a new file. Each step names one
+literal repository-relative path, a bounded change and an independent check.
+Use read-only searches to locate matches. Global regex replacements are
+forbidden. Apply the steps in order, inspect each diff and run its check
+before continuing. Replace the plan when the task, scope or commit changes.
+
+The dispatcher validates the declared plan before recording the checkpoint.
+It treats descriptions as data. An editor outside this protocol can still
+write directly to files.
 
 === Runtime Artifacts
 
