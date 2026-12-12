@@ -308,8 +308,13 @@ badTarget = any isControl
 runVerifier :: FilePath -> String -> FilePath -> Maybe Int -> IO (Either String Int)
 runVerifier root name target baseline = do
     okT <- doesDirectoryExist target
+    -- A symlink inserted anywhere in the bound path can redirect a later
+    -- measurement. Check before dispatch; this is not an atomic snapshot.
+    resolved <- tryIOError (canonicalizePath target)
     rv  <- resolveVerifier root name
     if not okT then return (Left ("target directory does not exist: " ++ target))
+    else if resolved /= Right target then
+        return (Left ("target no longer resolves to its bound path: " ++ target))
     else case rv of
       Left e -> return (Left e)
       Right (Entry _ NeedsBaseline _) | Nothing <- baseline ->

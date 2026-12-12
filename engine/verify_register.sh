@@ -10,7 +10,7 @@
 # (init-from, which sets the baseline). The echo lets the engine check that the
 # count was taken against its own baseline.
 #
-# Exit codes: 0 = counted (count on stdout) | 2 = usage/target error
+# Exit codes: 0 = counted (count on stdout) | 2 = usage, target or scan error
 set -uo pipefail
 
 TARGET_DIR="${1:-}"
@@ -20,6 +20,13 @@ if [ -z "$TARGET_DIR" ]; then
 fi
 if [ ! -d "$TARGET_DIR" ]; then
     echo "Not a directory: $TARGET_DIR" >&2
+    exit 2
+fi
+
+# Binding canonicalizes the target. If a symlink replaces that directory,
+# find's default traversal would skip the link and report a false zero.
+if [ -L "$TARGET_DIR" ]; then
+    echo "Bound target is a symlink: $TARGET_DIR" >&2
     exit 2
 fi
 
@@ -37,7 +44,9 @@ fi
 #                                 `-name proven` also swallows first-party
 #                                 src/proven and integrations/proven trees,
 #                                 which MUST be counted.
-find "$TARGET_DIR" \
+# Count one NUL per file even when a path contains a newline. With pipefail,
+# a failed traversal must not emit a partial count.
+count=$(find "$TARGET_DIR" \
     \( -type d \( \
            -name node_modules \
         -o -name .git \
@@ -50,4 +59,5 @@ find "$TARGET_DIR" \
         -o -name "*.resi" \
         -o -name "bsconfig.json" \
         -o -name "rescript.json" \
-       \) -print \) 2>/dev/null | wc -l | { read -r n; echo "$n${2:+ $2}"; }
+       \) -print0 \) | LC_ALL=C tr -cd '\000' | wc -c) || exit 2
+printf '%s\n' "$count${2:+ $2}"

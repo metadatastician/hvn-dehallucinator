@@ -133,5 +133,42 @@ touch "$WORK/tree/node_modules/x/A.res" "$WORK/tree/.git/y/B.res" "$WORK/tree/re
 $ENGINE init-from "$WORK/tree" >/dev/null 2>&1
 chk "vendored trees pruned, first-party src/proven counted" "$($ENGINE verify 2>&1)" "1"
 
+echo "== measurement integrity =="
+verifier="$WORK/root/engine/verify_register.sh"
+mkdir -p "$WORK/tree/"$'line\nbreak'
+touch "$WORK/tree/"$'line\nbreak/name\npart.resi' "$WORK/tree/.git/"$'ignore\nme.res'
+chk "each matching file counts once across embedded newlines" "$(bash "$verifier" "$WORK/tree")" "2"
+chk "the same count echoes the bound total" "$(bash "$verifier" "$WORK/tree" 7)" "2 7"
+
+# The bound directory now names a symlink to its original, still dirty tree.
+mv "$WORK/tree" "$WORK/moved"
+ln -s "$WORK/moved" "$WORK/tree"
+$ENGINE verify >/dev/null 2>&1
+chk "verify refuses a symlink substituted after binding" "$?" "4"
+$ENGINE update >/dev/null 2>&1
+chk "a replaced target cannot yield COMPLETE" "$?/$(sed -n 4p "$STATE")" "4/RUNNING"
+
+# An initial symlink is resolved at binding, so it still measures the real tree.
+$ENGINE init-from "$WORK/tree" >/dev/null 2>&1
+chk "an initial target symlink resolves before measurement" "$?/$(sed -n 1p "$STATE")" "0/2"
+
+# A replacement higher up the path can point find at a different, empty tree.
+mkdir -p "$WORK/parent/src" "$WORK/redirect/src"
+touch "$WORK/parent/src/live.res"
+$ENGINE init-from "$WORK/parent/src" >/dev/null 2>&1
+mv "$WORK/parent" "$WORK/original"
+ln -s "$WORK/redirect" "$WORK/parent"
+$ENGINE verify >/dev/null 2>&1
+chk "verify refuses a redirected ancestor" "$?" "4"
+$ENGINE update >/dev/null 2>&1
+chk "an empty redirected ancestor cannot yield COMPLETE" "$?/$(sed -n 4p "$STATE")" "4/RUNNING"
+
+# A scan can encounter an unreadable subtree after finding a match.
+mkdir "$WORK/bin"
+printf '%s\n' '#!/usr/bin/env bash' 'printf "found.res\\0"' 'exit 1' > "$WORK/bin/find"
+chmod +x "$WORK/bin/find"
+out="$(PATH="$WORK/bin:$PATH" bash "$verifier" "$WORK/moved" 7)"
+chk "a failed scan emits no partial reading" "$?/$out" "2/"
+
 printf '\n%s\n' "PASS=$pass FAIL=$fail"
 [ "$fail" -eq 0 ] || exit 1
