@@ -54,7 +54,7 @@ workflows:
         - 'actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8'
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
         - 'actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9'
-        - 'softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5'
+        - 'softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5'
     '.github/workflows/rhodibot.yml':
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
     '.github/workflows/rocq-gate.yml':
@@ -66,7 +66,7 @@ workflows:
     '.github/workflows/scorecard.yml':
         - 'metadatastician/standards@bd0df9ead7faf0cdfe0e13e7966d91e28d0101d4'
     '.github/workflows/secret-scanner.yml':
-        - 'hyperpolymath/proven-cicd-and-workflows@849564df75b93a22887089d854effe0d96db4d0f'
+        - 'hyperpolymath/proven-cicd-and-workflows@e1c5df1cc0092a7486ecc5eb3114de867b7281ec'
     '.github/workflows/security-policy.yml':
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
     '.github/workflows/sonarqube.yml':
@@ -205,9 +205,9 @@ dependencies:
             - 'goto-bus-stop/setup-zig@abea47f85e598557f500fa1fd2ab7464fcb39406'
             - 'swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0'
             - 'taiki-e/install-action@ab49d3c64680143e184118bed66a46419fc15519'
-    'hyperpolymath/proven-cicd-and-workflows@849564df75b93a22887089d854effe0d96db4d0f':
-        ref: '849564df75b93a22887089d854effe0d96db4d0f'
-        commit: 'sha1-849564df75b93a22887089d854effe0d96db4d0f'
+    'hyperpolymath/proven-cicd-and-workflows@e1c5df1cc0092a7486ecc5eb3114de867b7281ec':
+        ref: 'e1c5df1cc0092a7486ecc5eb3114de867b7281ec'
+        commit: 'sha1-e1c5df1cc0092a7486ecc5eb3114de867b7281ec'
         owner_id: 6759885
         repo_id: 1326697643
         uses:
@@ -255,9 +255,9 @@ dependencies:
         commit: 'sha1-0c5077e51419868618aeaa5fe8019c62421857d6'
         owner_id: 108928776
         repo_id: 512644635
-    'softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5':
-        ref: 'v3.0.6'
-        commit: 'sha1-76df9a0d4636bcedaa4271df5a97749b18adabf5'
+    'softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5':
+        ref: 'v3.1.1'
+        commit: 'sha1-4b16ca36ffa01f3b44351ceb81325d21f48602d5'
         owner_id: 2242
         repo_id: 204253808
     'sonarsource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079':
