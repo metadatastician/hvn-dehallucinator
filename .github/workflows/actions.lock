@@ -16,7 +16,7 @@ workflows:
         - 'dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98'
     '.github/workflows/dogfood-gate.yml':
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
-        - 'hyperpolymath/k9-ecosystem@410488f2bc3d8b2539ddf19834b6e1bea9b16ec2'
+        - 'hyperpolymath/k9-ecosystem@4dddc3999d56caad60cc78d7dd8629d4dd824cae'
     '.github/workflows/engine-guarantee.yml':
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
     '.github/workflows/estate-rules.yml':
@@ -189,9 +189,9 @@ dependencies:
         commit: 'sha1-9f3ac506801e8cf9661c4418b85eac599d33e426'
         owner_id: 75048950
         repo_id: 623796603
-    'hyperpolymath/k9-ecosystem@410488f2bc3d8b2539ddf19834b6e1bea9b16ec2':
+    'hyperpolymath/k9-ecosystem@4dddc3999d56caad60cc78d7dd8629d4dd824cae':
         ref: 'main'
-        commit: 'sha1-410488f2bc3d8b2539ddf19834b6e1bea9b16ec2'
+        commit: 'sha1-4dddc3999d56caad60cc78d7dd8629d4dd824cae'
         owner_id: 6759885
         repo_id: 1275650185
     'hyperpolymath/proven-cicd-and-workflows@50a443f01b1b85e4957b893a6f1a0ed2e8a52459':
